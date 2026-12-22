@@ -1117,6 +1117,16 @@ export function FastPurchaseEntry({
               >
                 Auto #
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setInvoiceNo(`NO-BILL-${Date.now().toString().slice(-4)}`)}
+                title="Add IMEIs / stock without a dealer bill"
+                className="h-9 px-2 text-[10.5px] whitespace-nowrap text-amber-700 border-amber-300 hover:bg-amber-50"
+              >
+                Without Bill
+              </Button>
             </div>
           </div>
 

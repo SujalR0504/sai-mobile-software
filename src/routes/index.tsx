@@ -923,61 +923,133 @@ export function DashboardPage() {
                 <Empty text="No stock movement recorded for the selected period." />
               </div>
             ) : (
-              <table className="w-full text-left text-xs">
-                <thead className="bg-muted/50 border-b border-border text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                  <tr>
-                    <th className="py-3 px-3 w-10 text-center">#</th>
-                    <th className="py-3 px-3">Product / Model</th>
-                    <th className="py-3 px-3">Category</th>
-                    <th className="py-3 px-3">Brand</th>
-                    <th className="py-3 px-3 text-right">Opening</th>
-                    <th className="py-3 px-3 text-right text-blue-600">Purchased</th>
-                    <th className="py-3 px-3 text-right text-purple-600">Purchase Ret</th>
-                    <th className="py-3 px-3 text-right text-rose-600">Sold</th>
-                    <th className="py-3 px-3 text-right text-amber-600">Sales Ret</th>
-                    <th className="py-3 px-3 text-right font-black text-emerald-700">Closing</th>
-                    <th className="py-3 px-3 text-center">Tracking</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {itemWiseMovement.map((row, idx) => (
-                    <tr key={row.id} className="hover:bg-muted/20 transition-colors">
-                      <td className="py-2.5 px-3 text-center text-muted-foreground font-mono">{idx + 1}</td>
-                      <td className="py-2.5 px-3 font-bold text-foreground">
-                        <div>{row.name}</div>
-                        {row.model && row.model !== "—" && (
-                          <div className="text-[10px] text-muted-foreground font-normal">{row.model}</div>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-muted-foreground">{row.category}</td>
-                      <td className="py-2.5 px-3 text-foreground font-medium">{row.brand}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-semibold">{row.opening}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-600">
-                        {row.purchased > 0 ? `+${row.purchased}` : "0"}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-purple-600">
-                        {row.purchaseReturn > 0 ? `-${row.purchaseReturn}` : "0"}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
-                        {row.sold > 0 ? `-${row.sold}` : "0"}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-600">
-                        {row.salesReturn > 0 ? `+${row.salesReturn}` : "0"}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 text-[13px]">
-                        {row.closing}
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        {row.isImei ? (
-                          <Badge tone="info" className="text-[9.5px]">IMEI</Badge>
-                        ) : (
-                          <Badge tone="neutral" className="text-[9.5px]">Qty</Badge>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="divide-y divide-border">
+                {/* Purchasing Rows */}
+                <div>
+                  <div className="bg-blue-50/70 px-3 py-2 border-b border-border flex items-center justify-between">
+                    <span className="text-xs font-bold text-blue-700 uppercase tracking-wider">Purchasing</span>
+                    <Badge tone="info" className="text-[10px]">
+                      {itemWiseMovement.filter((r) => r.purchased > 0 || r.purchaseReturn > 0).length} items
+                    </Badge>
+                  </div>
+                  {itemWiseMovement.filter((r) => r.purchased > 0 || r.purchaseReturn > 0).length === 0 ? (
+                    <div className="py-6 text-center text-xs text-muted-foreground">No purchase movement recorded.</div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-muted/50 border-b border-border text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                        <tr>
+                          <th className="py-2.5 px-3 w-10 text-center">#</th>
+                          <th className="py-2.5 px-3">Product / Model</th>
+                          <th className="py-2.5 px-3">Category</th>
+                          <th className="py-2.5 px-3">Brand</th>
+                          <th className="py-2.5 px-3 text-right">Opening</th>
+                          <th className="py-2.5 px-3 text-right text-blue-600">Purchased</th>
+                          <th className="py-2.5 px-3 text-right text-purple-600">Purchase Ret</th>
+                          <th className="py-2.5 px-3 text-right font-black text-emerald-700">Closing</th>
+                          <th className="py-2.5 px-3 text-center">Tracking</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {itemWiseMovement
+                          .filter((r) => r.purchased > 0 || r.purchaseReturn > 0)
+                          .map((row, idx) => (
+                            <tr key={`pur-${row.id}`} className="hover:bg-muted/20 transition-colors">
+                              <td className="py-2.5 px-3 text-center text-muted-foreground font-mono">{idx + 1}</td>
+                              <td className="py-2.5 px-3 font-bold text-foreground">
+                                <div>{row.name}</div>
+                                {row.model && row.model !== "—" && (
+                                  <div className="text-[10px] text-muted-foreground font-normal">{row.model}</div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-muted-foreground">{row.category}</td>
+                              <td className="py-2.5 px-3 text-foreground font-medium">{row.brand}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold">{row.opening}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-600">
+                                {row.purchased > 0 ? `+${row.purchased}` : "0"}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-purple-600">
+                                {row.purchaseReturn > 0 ? `-${row.purchaseReturn}` : "0"}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 text-[13px]">
+                                {row.closing}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                {row.isImei ? (
+                                  <Badge tone="info" className="text-[9.5px]">IMEI</Badge>
+                                ) : (
+                                  <Badge tone="neutral" className="text-[9.5px]">Qty</Badge>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {/* Selling Rows */}
+                <div>
+                  <div className="bg-rose-50/70 px-3 py-2 border-b border-border flex items-center justify-between">
+                    <span className="text-xs font-bold text-rose-700 uppercase tracking-wider">Selling</span>
+                    <Badge tone="danger" className="text-[10px]">
+                      {itemWiseMovement.filter((r) => r.sold > 0 || r.salesReturn > 0).length} items
+                    </Badge>
+                  </div>
+                  {itemWiseMovement.filter((r) => r.sold > 0 || r.salesReturn > 0).length === 0 ? (
+                    <div className="py-6 text-center text-xs text-muted-foreground">No selling movement recorded.</div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-muted/50 border-b border-border text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                        <tr>
+                          <th className="py-2.5 px-3 w-10 text-center">#</th>
+                          <th className="py-2.5 px-3">Product / Model</th>
+                          <th className="py-2.5 px-3">Category</th>
+                          <th className="py-2.5 px-3">Brand</th>
+                          <th className="py-2.5 px-3 text-right">Opening</th>
+                          <th className="py-2.5 px-3 text-right text-rose-600">Sold</th>
+                          <th className="py-2.5 px-3 text-right text-amber-600">Sales Ret</th>
+                          <th className="py-2.5 px-3 text-right font-black text-emerald-700">Closing</th>
+                          <th className="py-2.5 px-3 text-center">Tracking</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {itemWiseMovement
+                          .filter((r) => r.sold > 0 || r.salesReturn > 0)
+                          .map((row, idx) => (
+                            <tr key={`sal-${row.id}`} className="hover:bg-muted/20 transition-colors">
+                              <td className="py-2.5 px-3 text-center text-muted-foreground font-mono">{idx + 1}</td>
+                              <td className="py-2.5 px-3 font-bold text-foreground">
+                                <div>{row.name}</div>
+                                {row.model && row.model !== "—" && (
+                                  <div className="text-[10px] text-muted-foreground font-normal">{row.model}</div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-muted-foreground">{row.category}</td>
+                              <td className="py-2.5 px-3 text-foreground font-medium">{row.brand}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold">{row.opening}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-600">
+                                {row.sold > 0 ? `-${row.sold}` : "0"}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-600">
+                                {row.salesReturn > 0 ? `+${row.salesReturn}` : "0"}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 text-[13px]">
+                                {row.closing}
+                              </td>
+                              <td className="py-2.5 px-3 text-center">
+                                {row.isImei ? (
+                                  <Badge tone="info" className="text-[9.5px]">IMEI</Badge>
+                                ) : (
+                                  <Badge tone="neutral" className="text-[9.5px]">Qty</Badge>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </Card>

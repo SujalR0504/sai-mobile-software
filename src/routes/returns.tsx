@@ -45,6 +45,24 @@ function ReturnsPage() {
   const [selectedReturnInvoice, setSelectedReturnInvoice] = useState<ReturnDoc | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Manual Sale Return state
+  const [saleEntryMode, setSaleEntryMode] = useState<"bill" | "manual">("bill");
+  const [manualCustomerName, setManualCustomerName] = useState("");
+  const [manualProductId, setManualProductId] = useState("");
+  const [manualProductName, setManualProductName] = useState("");
+  const [manualImei, setManualImei] = useState("");
+  const [manualPrice, setManualPrice] = useState("");
+  const [manualQty, setManualQty] = useState("1");
+
+  // Manual Dealer Return state
+  const [purchaseEntryMode, setPurchaseEntryMode] = useState<"bill" | "manual">("bill");
+  const [manualDealerId, setManualDealerId] = useState("");
+  const [manualDealerProductId, setManualDealerProductId] = useState("");
+  const [manualDealerProductName, setManualDealerProductName] = useState("");
+  const [manualDealerImei, setManualDealerImei] = useState("");
+  const [manualDealerPrice, setManualDealerPrice] = useState("");
+  const [manualDealerQty, setManualDealerQty] = useState("1");
+
   const customerMap = useMemo(() => new Map(db.customers.map((c) => [c.id, c])), [db.customers]);
   const supplierMap = useMemo(() => new Map(db.suppliers.map((s) => [s.id, s])), [db.suppliers]);
 
@@ -84,7 +102,16 @@ function ReturnsPage() {
       const first = db.sales[0]!;
       setSelectedSaleId(first.id);
       setSelectedItems(first.items);
+      setSaleEntryMode("bill");
+    } else {
+      setSaleEntryMode("manual");
     }
+    setManualCustomerName("");
+    setManualProductId(db.products[0]?.id || "__custom__");
+    setManualProductName("");
+    setManualImei("");
+    setManualPrice("");
+    setManualQty("1");
     setReturnReason("Customer changed mind / defective");
     setReturnMode("Credit Note");
     setReturnDestination("INVENTORY");
@@ -96,7 +123,16 @@ function ReturnsPage() {
       const first = db.purchases[0]!;
       setSelectedPurchaseId(first.id);
       setPurchaseSelectedItems(first.items);
+      setPurchaseEntryMode("bill");
+    } else {
+      setPurchaseEntryMode("manual");
     }
+    setManualDealerId(db.suppliers[0]?.id || "");
+    setManualDealerProductId(db.products[0]?.id || "__custom__");
+    setManualDealerProductName("");
+    setManualDealerImei("");
+    setManualDealerPrice("");
+    setManualDealerQty("1");
     setPurchaseReturnReason("Defective unit / Warranty claim with Dealer");
     setPurchaseReturnModal(true);
   };
@@ -119,17 +155,53 @@ function ReturnsPage() {
 
   const handleConfirmSaleReturn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedSaleId || selectedItems.length === 0 || isSubmitting) return;
+    if (isSubmitting) return;
     if (returnDestination === "DEALER" && !selectedDealerId) {
       alert("Please select a Dealer / Supplier to return the item to.");
+      return;
+    }
+
+    let targetSaleId = selectedSaleId;
+    let itemsToReturn = selectedItems;
+
+    if (saleEntryMode === "manual") {
+      const prod = db.products.find((p) => p.id === manualProductId);
+      const itemName = manualProductId === "__custom__" ? manualProductName.trim() : prod?.name || "";
+      if (!itemName) {
+        alert("Please select or enter a Product name.");
+        return;
+      }
+      const imeiTrimmed = manualImei.trim();
+      const matchedUnit = imeiTrimmed
+        ? db.units.find((u) => u.imei1 === imeiTrimmed || u.imei2 === imeiTrimmed)
+        : undefined;
+      if (matchedUnit?.saleId) {
+        targetSaleId = matchedUnit.saleId;
+      } else if (!targetSaleId && db.sales.length > 0) {
+        targetSaleId = db.sales[0]!.id;
+      }
+      const qty = Math.max(1, Number(manualQty) || 1);
+      const price = Number(manualPrice) || prod?.sellPrice || 0;
+      itemsToReturn = [
+        {
+          productId: prod?.id || `manual-${Date.now()}`,
+          unitId: matchedUnit?.id,
+          name: manualCustomerName.trim() ? `${itemName} (${manualCustomerName.trim()})` : itemName,
+          imei: imeiTrimmed || undefined,
+          qty,
+          price,
+          gstRate: prod?.gstRate ?? 18,
+        },
+      ];
+    } else if (!targetSaleId || itemsToReturn.length === 0) {
       return;
     }
 
     setIsSubmitting(true);
     try {
       await recordSaleReturn({
-        saleId: selectedSaleId,
-        items: selectedItems,
+        saleId: targetSaleId || "MANUAL-RETURN",
+        items: itemsToReturn,
         reason: returnReason,
         mode: returnMode,
         destination: returnDestination,
@@ -147,13 +219,49 @@ function ReturnsPage() {
 
   const handleConfirmPurchaseReturn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPurchaseId || purchaseSelectedItems.length === 0 || isSubmitting) return;
+    if (isSubmitting) return;
+
+    let targetPurchaseId = selectedPurchaseId;
+    let itemsToReturn = purchaseSelectedItems;
+
+    if (purchaseEntryMode === "manual") {
+      const prod = db.products.find((p) => p.id === manualDealerProductId);
+      const itemName = manualDealerProductId === "__custom__" ? manualDealerProductName.trim() : prod?.name || "";
+      if (!itemName) {
+        alert("Please select or enter a Product name.");
+        return;
+      }
+      const imeiTrimmed = manualDealerImei.trim();
+      const matchedUnit = imeiTrimmed
+        ? db.units.find((u) => u.imei1 === imeiTrimmed || u.imei2 === imeiTrimmed)
+        : undefined;
+      if (matchedUnit?.purchaseId) {
+        targetPurchaseId = matchedUnit.purchaseId;
+      } else if (!targetPurchaseId && db.purchases.length > 0) {
+        targetPurchaseId = db.purchases[0]!.id;
+      }
+      const qty = Math.max(1, Number(manualDealerQty) || 1);
+      const price = Number(manualDealerPrice) || prod?.buyPrice || 0;
+      itemsToReturn = [
+        {
+          productId: prod?.id || `manual-${Date.now()}`,
+          unitId: matchedUnit?.id,
+          name: itemName,
+          imei: imeiTrimmed || undefined,
+          qty,
+          price,
+          gstRate: prod?.gstRate ?? 18,
+        },
+      ];
+    } else if (!targetPurchaseId || itemsToReturn.length === 0) {
+      return;
+    }
 
     setIsSubmitting(true);
     try {
       await recordPurchaseReturn({
-        purchaseId: selectedPurchaseId,
-        items: purchaseSelectedItems,
+        purchaseId: targetPurchaseId || "MANUAL-DEALER-RETURN",
+        items: itemsToReturn,
         reason: purchaseReturnReason,
       });
 
@@ -261,33 +369,141 @@ function ReturnsPage() {
         wide
       >
         <form onSubmit={handleConfirmSaleReturn} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Select Sale Bill *">
-              <Select
-                value={selectedSaleId}
-                onChange={(e) => handleSaleSelectChange(e.target.value)}
-                required
-              >
-                {db.sales
-                  .filter((s) => !s.quotation)
-                  .map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.invoiceNo} — {customerMap.get(s.customerId)?.name || "Customer"} ({inr(s.total)})
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-
-            <Field label="Return Settlement Mode">
-              <Select
-                value={returnMode}
-                onChange={(e) => setReturnMode(e.target.value as "Refund" | "Credit Note")}
-              >
-                <option value="Credit Note">Store Credit Note (Balances customer ledger)</option>
-                <option value="Refund">Cash / UPI Refund</option>
-              </Select>
-            </Field>
+          <div className="flex items-center gap-2 rounded-lg bg-muted/40 p-1 border border-border">
+            <button
+              type="button"
+              onClick={() => setSaleEntryMode("bill")}
+              className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-colors ${
+                saleEntryMode === "bill"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              From Sale Bill
+            </button>
+            <button
+              type="button"
+              onClick={() => setSaleEntryMode("manual")}
+              className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-colors ${
+                saleEntryMode === "manual"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Manual Entry (IMEI / Name / Product)
+            </button>
           </div>
+
+          {saleEntryMode === "bill" ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Select Sale Bill *">
+                <Select
+                  value={selectedSaleId}
+                  onChange={(e) => handleSaleSelectChange(e.target.value)}
+                  required
+                >
+                  {db.sales
+                    .filter((s) => !s.quotation)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.invoiceNo} — {customerMap.get(s.customerId)?.name || "Customer"} ({inr(s.total)})
+                      </option>
+                    ))}
+                </Select>
+              </Field>
+
+              <Field label="Return Settlement Mode">
+                <Select
+                  value={returnMode}
+                  onChange={(e) => setReturnMode(e.target.value as "Refund" | "Credit Note")}
+                >
+                  <option value="Credit Note">Store Credit Note (Balances customer ledger)</option>
+                  <option value="Refund">Cash / UPI Refund</option>
+                </Select>
+              </Field>
+            </div>
+          ) : (
+            <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Customer / Party Name *">
+                  <Input
+                    value={manualCustomerName}
+                    onChange={(e) => setManualCustomerName(e.target.value)}
+                    placeholder="Enter customer name"
+                    required
+                  />
+                </Field>
+                <Field label="Manual IMEI Number">
+                  <Input
+                    value={manualImei}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setManualImei(val);
+                      const matched = db.units.find((u) => u.imei1 === val.trim() || u.imei2 === val.trim());
+                      if (matched) {
+                        setManualProductId(matched.productId);
+                        const prod = db.products.find((p) => p.id === matched.productId);
+                        if (prod && !manualPrice) setManualPrice(String(prod.sellPrice || ""));
+                        if (matched.customerId && !manualCustomerName) {
+                          const cust = customerMap.get(matched.customerId);
+                          if (cust) setManualCustomerName(cust.name);
+                        }
+                      }
+                    }}
+                    placeholder="Enter or scan 15-digit IMEI"
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Field label="Product *">
+                  <Select
+                    value={manualProductId}
+                    onChange={(e) => {
+                      setManualProductId(e.target.value);
+                      const prod = db.products.find((p) => p.id === e.target.value);
+                      if (prod) setManualPrice(String(prod.sellPrice || ""));
+                    }}
+                  >
+                    {db.products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ Other / Custom Product</option>
+                  </Select>
+                </Field>
+                <Field label="Return Amount (₹) *">
+                  <Input
+                    type="number"
+                    min="0"
+                    value={manualPrice}
+                    onChange={(e) => setManualPrice(e.target.value)}
+                    placeholder="0"
+                    required
+                  />
+                </Field>
+                <Field label="Return Settlement Mode">
+                  <Select
+                    value={returnMode}
+                    onChange={(e) => setReturnMode(e.target.value as "Refund" | "Credit Note")}
+                  >
+                    <option value="Credit Note">Store Credit Note</option>
+                    <option value="Refund">Cash / UPI Refund</option>
+                  </Select>
+                </Field>
+              </div>
+              {manualProductId === "__custom__" && (
+                <Field label="Custom Product Name *">
+                  <Input
+                    value={manualProductName}
+                    onChange={(e) => setManualProductName(e.target.value)}
+                    placeholder="Enter product name & model"
+                    required
+                  />
+                </Field>
+              )}
+            </div>
+          )}
 
           <Field label="Reason for Return">
             <Input
@@ -453,30 +669,139 @@ function ReturnsPage() {
         wide
       >
         <form onSubmit={handleConfirmPurchaseReturn} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Select Dealer Purchase Bill *">
-              <Select
-                value={selectedPurchaseId}
-                onChange={(e) => handlePurchaseSelectChange(e.target.value)}
-                required
-              >
-                {db.purchases.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.invoiceNo} — {supplierMap.get(p.supplierId || p.dealerId || "")?.name || "Dealer"} ({inr(p.total)})
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            <Field label="Reason for Dealer Return *">
-              <Input
-                value={purchaseReturnReason}
-                onChange={(e) => setPurchaseReturnReason(e.target.value)}
-                placeholder="e.g. DOA / Dead on arrival / Warranty replacement"
-                required
-              />
-            </Field>
+          <div className="flex items-center gap-2 rounded-lg bg-muted/40 p-1 border border-border">
+            <button
+              type="button"
+              onClick={() => setPurchaseEntryMode("bill")}
+              className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-colors ${
+                purchaseEntryMode === "bill"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              From Purchase Bill
+            </button>
+            <button
+              type="button"
+              onClick={() => setPurchaseEntryMode("manual")}
+              className={`flex-1 py-1.5 px-3 rounded-md text-xs font-bold transition-colors ${
+                purchaseEntryMode === "manual"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Manual Entry (IMEI / Dealer / Product)
+            </button>
           </div>
+
+          {purchaseEntryMode === "bill" ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Select Dealer Purchase Bill *">
+                <Select
+                  value={selectedPurchaseId}
+                  onChange={(e) => handlePurchaseSelectChange(e.target.value)}
+                  required
+                >
+                  {db.purchases.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.invoiceNo} — {supplierMap.get(p.supplierId || p.dealerId || "")?.name || "Dealer"} ({inr(p.total)})
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
+              <Field label="Reason for Dealer Return *">
+                <Input
+                  value={purchaseReturnReason}
+                  onChange={(e) => setPurchaseReturnReason(e.target.value)}
+                  placeholder="e.g. DOA / Dead on arrival / Warranty replacement"
+                  required
+                />
+              </Field>
+            </div>
+          ) : (
+            <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Dealer / Supplier *">
+                  <Select
+                    value={manualDealerId}
+                    onChange={(e) => setManualDealerId(e.target.value)}
+                    required
+                  >
+                    <option value="">-- Choose Dealer / Supplier --</option>
+                    {db.suppliers.map((sup) => (
+                      <option key={sup.id} value={sup.id}>
+                        {sup.name} {sup.phone ? `(${sup.phone})` : ""}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Manual IMEI Number">
+                  <Input
+                    value={manualDealerImei}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setManualDealerImei(val);
+                      const matched = db.units.find((u) => u.imei1 === val.trim() || u.imei2 === val.trim());
+                      if (matched) {
+                        setManualDealerProductId(matched.productId);
+                        const prod = db.products.find((p) => p.id === matched.productId);
+                        if (prod && !manualDealerPrice) setManualDealerPrice(String(prod.buyPrice || ""));
+                      }
+                    }}
+                    placeholder="Enter or scan 15-digit IMEI"
+                  />
+                </Field>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Field label="Product *">
+                  <Select
+                    value={manualDealerProductId}
+                    onChange={(e) => {
+                      setManualDealerProductId(e.target.value);
+                      const prod = db.products.find((p) => p.id === e.target.value);
+                      if (prod) setManualDealerPrice(String(prod.buyPrice || ""));
+                    }}
+                  >
+                    {db.products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ Other / Custom Product</option>
+                  </Select>
+                </Field>
+                <Field label="Return Amount (₹) *">
+                  <Input
+                    type="number"
+                    min="0"
+                    value={manualDealerPrice}
+                    onChange={(e) => setManualDealerPrice(e.target.value)}
+                    placeholder="0"
+                    required
+                  />
+                </Field>
+                <Field label="Reason for Dealer Return *">
+                  <Input
+                    value={purchaseReturnReason}
+                    onChange={(e) => setPurchaseReturnReason(e.target.value)}
+                    placeholder="e.g. DOA / Warranty"
+                    required
+                  />
+                </Field>
+              </div>
+              {manualDealerProductId === "__custom__" && (
+                <Field label="Custom Product Name *">
+                  <Input
+                    value={manualDealerProductName}
+                    onChange={(e) => setManualDealerProductName(e.target.value)}
+                    placeholder="Enter product name & model"
+                    required
+                  />
+                </Field>
+              )}
+            </div>
+          )}
 
           {selectedPurchase && (
             <div className="rounded-xl border border-border p-3 space-y-2.5 bg-muted/20">
