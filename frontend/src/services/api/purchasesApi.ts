@@ -10,6 +10,7 @@ export const purchasesApi = {
     ),
   getNextInvoiceNo: () => apiClient.get<{ invoiceNo: string }>("/api/purchases/next-invoice-no"),
   recordPurchase: (input: any) => apiClient.post<Purchase>("/api/purchases", input),
+  updatePurchase: (id: string, input: any) => apiClient.put<Purchase>(`/api/purchases/${id}`, input),
   extractInvoice: (payload: any) => apiClient.post<any>("/api/purchases/extract-invoice", payload),
 
   getAttachments: (purchaseId: string) =>

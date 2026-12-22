@@ -82,7 +82,7 @@ describe("Customer Deletion Feature", () => {
   });
 
   // 3. API endpoint permission check
-  it("enforces permission check via DELETE /api/customers/:id", async () => {
+  it("blocks direct customer deletion and requires administrator OTP", async () => {
     const cust = addCustomer(db, {
       name: "Permission Test Customer",
       phone: "9826000003",
@@ -116,9 +116,11 @@ describe("Customer Deletion Feature", () => {
     expect(res).not.toBeNull();
     expect(res?.status).toBe(403);
     const body = await res?.json();
-    expect(body.error).toContain("Customers:DELETE");
+    expect(body.error).toContain("administrator OTP");
+    expect(body.errorCode).toBe("OTP_REQUIRED");
+    expect(body.errorDetails.code).toBe("OTP_REQUIRED");
 
-    // Admin deletion succeeds
+    // Even an admin cannot bypass OTP through the legacy DELETE endpoint.
     const adminReq = new Request(`http://localhost/api/customers/${cust.id}`, {
       method: "DELETE",
       headers: {
@@ -134,8 +136,15 @@ describe("Customer Deletion Feature", () => {
       db,
     });
 
-    expect(adminRes?.status).toBe(200);
+    expect(adminRes?.status).toBe(403);
     const adminBody = await adminRes?.json();
-    expect(adminBody.success).toBe(true);
+    expect(adminBody.errorCode).toBe("OTP_REQUIRED");
+    expect(adminBody.errorDetails.code).toBe("OTP_REQUIRED");
+
+    // Customer must remain untouched.
+    const customerAfter = db.prepare(
+      "SELECT id FROM customers WHERE id = ?"
+    ).get(cust.id);
+    expect(customerAfter).toBeDefined();
   });
 });

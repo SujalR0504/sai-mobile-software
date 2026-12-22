@@ -231,27 +231,27 @@ describe("Purchase Inward Items - Quick Product Creation & IMEI Scanner Suite", 
     const testImei2 = `865778085${timestamp}2`;
     const testImei3 = `865778085${timestamp}3`;
 
-    it("rejects purchase save if inward quantity (3) does not match scanned IMEIs count (2)", () => {
+    it("rejects purchase save when submitted IMEIs exceed inward quantity", () => {
       expect(() => {
         createPurchase(db, {
           purchaseType: "GST",
           dealerId: testDealerId,
-          invoiceNo: `INV-TEST-FAIL-${Date.now()}`,
+          invoiceNo: `INV-TEST-EXCESS-${Date.now()}`,
           date: "2026-09-18",
           items: [
             {
               productId: createdProductId,
               name: "OPPO F33 Pro 8GB/256GB",
-              qty: 3,
+              qty: 1,
               rateExcludingTax: 15000,
               gstRate: 18,
             },
           ],
           imeis: {
-            [createdProductId]: [testImei1, testImei2], // Only 2 IMEIs for qty 3
+            [createdProductId]: [testImei1, testImei2],
           },
         });
-      }).toThrow(/requires exactly 3 unique IMEI/);
+      }).toThrow(/at most 1 IMEI/);
     });
 
     it("rejects purchase save if duplicate IMEIs are submitted in the same bill", () => {
@@ -277,7 +277,7 @@ describe("Purchase Inward Items - Quick Product Creation & IMEI Scanner Suite", 
       }).toThrow(/Duplicate IMEI in bill/);
     });
 
-    it("inwards purchase with quantity 3 and 3 unique IMEIs: stock increases by 3 and 3 units become available", () => {
+    it("inwards purchase with quantity 3 and 2 IMEIs creates 3 units including 1 pending IMEI", () => {
       const invNo = `INV-INWARD-${Date.now()}`;
       const purchase = createPurchase(db, {
         purchaseType: "GST",
@@ -294,7 +294,7 @@ describe("Purchase Inward Items - Quick Product Creation & IMEI Scanner Suite", 
           },
         ],
         imeis: {
-          [createdProductId]: [testImei1, testImei2, testImei3],
+          [createdProductId]: [testImei1, testImei2],
         },
         paid: 53100, // 3 * 15000 * 1.18 = 53100
         mode: "Bank",
@@ -317,7 +317,7 @@ describe("Purchase Inward Items - Quick Product Creation & IMEI Scanner Suite", 
       const capturedImeis = units.map((u) => u.imei1);
       expect(capturedImeis).toContain(testImei1);
       expect(capturedImeis).toContain(testImei2);
-      expect(capturedImeis).toContain(testImei3);
+      expect(capturedImeis.filter((imei) => !imei)).toHaveLength(1);
 
       // Verify stock movements recorded
       const movements = db

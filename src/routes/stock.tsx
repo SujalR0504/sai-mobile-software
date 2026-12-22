@@ -15,6 +15,7 @@ import {
   Td,
 } from "@/components/ui";
 import { useStore } from "@/lib/store";
+import { imeiApi } from "@/services/api";
 import { inr, maskImei } from "@/lib/format";
 import { UNIT_STATUSES, type UnitStatus } from "@/lib/types";
 import { ExcelProductImportModal } from "@/components/products/ExcelProductImportModal";
@@ -30,6 +31,13 @@ function StockPage() {
   const { db, setUnitStatus, refreshFromBackend } = useStore();
   const [query, setQuery] = useState("");
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [imeiDrafts, setImeiDrafts] = useState<Record<string, string>>({});
+  const [imeiSavingId, setImeiSavingId] = useState<string | null>(null);
+  const [imeiFeedback, setImeiFeedback] = useState<{
+    unitId: string;
+    message: string;
+    error: boolean;
+  } | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("available");
   const [categoryFilter, setCategoryFilter] = useState<string>("All");
   const [brandFilter, setBrandFilter] = useState<string>("All");
@@ -88,6 +96,48 @@ function StockPage() {
   const stockValuation = db.units
     .filter((u) => u.status === "available")
     .reduce((sum, u) => sum + u.purchasePrice, 0);
+
+  const handleSaveUnitImei = async (
+    unitId: string,
+    currentImei: string,
+    status: UnitStatus
+  ) => {
+    const imei = (imeiDrafts[unitId] || "").trim();
+
+    if (!imei) {
+      setImeiFeedback({ unitId, message: "Enter an IMEI / Serial first.", error: true });
+      return;
+    }
+
+    const replaceExisting = Boolean(currentImei.trim());
+
+    if (
+      replaceExisting &&
+      !window.confirm(
+        `Replace the existing IMEI for this ${status} unit? Its sale, customer and stock status will remain unchanged.`
+      )
+    ) {
+      return;
+    }
+
+    setImeiSavingId(unitId);
+    setImeiFeedback(null);
+
+    try {
+      await imeiApi.assignUnitIMEI(unitId, imei, replaceExisting);
+      await refreshFromBackend();
+      setImeiDrafts((previous) => ({ ...previous, [unitId]: "" }));
+      setImeiFeedback({ unitId, message: "IMEI saved successfully.", error: false });
+    } catch (error) {
+      setImeiFeedback({
+        unitId,
+        message: error instanceof Error ? error.message : "Failed to save IMEI.",
+        error: true,
+      });
+    } finally {
+      setImeiSavingId(null);
+    }
+  };
 
   const statusTone = (status: UnitStatus) => {
     switch (status) {
@@ -189,10 +239,40 @@ function StockPage() {
               return (
                 <Row key={u.id}>
                   <Td mono>
-                    <div className="font-semibold text-[13px]">{u.imei1}</div>
+                    <div className="font-semibold text-[13px]">{u.imei1 || "Pending IMEI"}</div>
                     {u.imei2 ? (
                       <div className="text-[10.5px] text-muted-foreground">IMEI 2: {u.imei2}</div>
                     ) : null}
+                    <div className="mt-2 flex min-w-40 flex-col gap-1.5">
+                      <Input
+                        value={imeiDrafts[u.id] ?? ""}
+                        onChange={(e) =>
+                          setImeiDrafts((previous) => ({
+                            ...previous,
+                            [u.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Enter IMEI / Serial"
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        className="h-7 text-[11px]"
+                        disabled={imeiSavingId === u.id}
+                        onClick={() => void handleSaveUnitImei(u.id, u.imei1 || "", u.status)}
+                      >
+                        {imeiSavingId === u.id
+                          ? "Saving..."
+                          : u.imei1?.trim()
+                            ? "Replace IMEI"
+                            : "Assign IMEI"}
+                      </Button>
+                      {imeiFeedback?.unitId === u.id ? (
+                        <div className={`text-[10px] ${imeiFeedback.error ? "text-red-600" : "text-green-600"}`}>
+                          {imeiFeedback.message}
+                        </div>
+                      ) : null}
+                    </div>
                   </Td>
                   <Td>
                     <div className="font-semibold">{prod?.name || "Unknown Product"}</div>

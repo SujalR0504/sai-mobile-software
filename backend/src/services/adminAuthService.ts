@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { logAudit } from "./auditService";
 
 export type RestrictedAction =
+  | "ADMIN_OVERRIDE"
   | "STOCK_ADJUSTMENT"
   | "CHANGE_PURCHASE_COST"
   | "PRICE_OVERRIDE"
@@ -44,7 +45,8 @@ export function verifyAdminPin(
   const hashed = hashPin(pin);
 
   const row = db.prepare("SELECT pin_hash FROM admin_pins WHERE business_id = 'biz_default'").get() as any;
-  const validHash = row?.pin_hash || hashPin("1234");
+  const validHash = row?.pin_hash;
+  if (!validHash) return false;
 
   if (hashed !== validHash) {
     logAudit(db, {

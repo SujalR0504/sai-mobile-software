@@ -1,5 +1,6 @@
 import { getDB } from "../../../database/client";
 import { auditRoutes } from "./auditRoutes";
+import { adminDeletionRoutes } from "./adminDeletionRoutes";
 import { authRoutes } from "./authRoutes";
 import { categoryRoutes } from "./categoryRoutes";
 import { customerRoutes } from "./customerRoutes";
@@ -23,9 +24,12 @@ import { cloudRoutes } from "./cloudRoutes";
 import { creditNoteRoutes } from "./creditNoteRoutes";
 import { debitNoteRoutes } from "./debitNoteRoutes";
 import { dashboardRoutes } from "./dashboardRoutes";
+import { techCatalogRoutes } from "./techCatalogRoutes";
 import { errorResponse, type RouteContext, type RouteHandler } from "./types";
 
 const routeHandlers: RouteHandler[] = [
+  techCatalogRoutes,
+  adminDeletionRoutes,
   dashboardRoutes,
   creditNoteRoutes,
   debitNoteRoutes,

@@ -24,4 +24,27 @@ export const imeiApi = {
 
   setUnitStatus: (unitId: string, status: UnitStatus) =>
     apiClient.patch<{ success: boolean; id: string; status: UnitStatus }>(`/api/units/${unitId}/status`, { status }),
+
+  assignUnitIMEI: (unitId: string, imei: string, replaceExisting = false) =>
+    apiClient.patch<{ success: boolean; id: string; imei: string }>(
+      `/api/units/${unitId}/imei`,
+      { imei, replaceExisting }
+    ),
+  correctPurchaseUnitIMEI: (
+    purchaseId: string,
+    unitId: string,
+    imei: string,
+    reason: string
+  ) =>
+    apiClient.patch<{
+      success: boolean;
+      id: string;
+      imei: string;
+      unchanged?: boolean;
+      saleItemsUpdated?: number;
+      stockMovementsUpdated?: number;
+    }>(
+      `/api/purchases/${encodeURIComponent(purchaseId)}/units/${encodeURIComponent(unitId)}/imei`,
+      { imei, reason }
+    ),
 };

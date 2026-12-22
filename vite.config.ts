@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
@@ -18,11 +19,11 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       alias: {
-        "@": "/home/subh/Downloads/stock-to-sale-hero-main/src",
-        "@frontend": "/home/subh/Downloads/stock-to-sale-hero-main/frontend/src",
-        "@backend": "/home/subh/Downloads/stock-to-sale-hero-main/backend/src",
-        "@database": "/home/subh/Downloads/stock-to-sale-hero-main/database",
-        "@shared": "/home/subh/Downloads/stock-to-sale-hero-main/shared",
+        "@": fileURLToPath(new URL("./src", import.meta.url)),
+        "@frontend": fileURLToPath(new URL("./frontend/src", import.meta.url)),
+        "@backend": fileURLToPath(new URL("./backend/src", import.meta.url)),
+        "@database": fileURLToPath(new URL("./database", import.meta.url)),
+        "@shared": fileURLToPath(new URL("./shared", import.meta.url)),
       },
       dedupe: [
         "react",
@@ -40,7 +41,7 @@ export default defineConfig(({ command, mode }) => {
       tanstackStart({
         server: { entry: "server" },
       }),
-      ...(command === "build" ? [nitro({ defaultPreset: "cloudflare-module" })] : []),
+      ...(command === "build" ? [nitro({ defaultPreset: "node-server", rollupConfig: { external: ["tesseract.js"] }, traceDeps: ["tesseract.js"] })] : []),
       viteReact(),
     ],
   };

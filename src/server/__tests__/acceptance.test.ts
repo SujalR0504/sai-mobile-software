@@ -16,6 +16,7 @@ import {
   recordEMIReceipt,
 } from "../services/emiService";
 import { addProduct, addUnits, getProductStock, searchImei } from "../services/stockService";
+import { assignUnitIMEI } from "../../../backend/src/services/imeiService";
 import { addCustomer, addSupplier, getCustomerDue, getSupplierDue } from "../services/duesAndPaymentsService";
 import { createSale, getSaleById } from "../services/salesService";
 import { recordPurchase } from "../services/purchaseService";
@@ -325,6 +326,38 @@ describe("Commercial Mobile Shop ERP Acceptance Test Suite (All 34 Criteria)", (
     // Second unit remains available
     const unsoldUnit = searchImei(db, testImei2)[0];
     expect(unsoldUnit.status).toBe("available");
+  });
+
+  it("15A. Assign/replace IMEI on sold unit without changing sale or customer links", () => {
+    const soldUnit = db.prepare("SELECT * FROM units WHERE imei1 = ?").get(testImei1) as any;
+    expect(soldUnit).toBeDefined();
+    expect(soldUnit.status).toBe("sold");
+
+    const replacementImei = "SOLD-SERIAL-ASSIGN-0001";
+    const result = assignUnitIMEI(db, soldUnit.id, replacementImei, true);
+
+    expect(result.success).toBe(true);
+    expect(result.imei).toBe(replacementImei);
+
+    const updated = db.prepare("SELECT * FROM units WHERE id = ?").get(soldUnit.id) as any;
+    expect(updated.imei1).toBe(replacementImei);
+    expect(updated.status).toBe("sold");
+    expect(updated.sale_id).toBe(saleId);
+    expect(updated.customer_id).toBe(customerId);
+    expect(updated.purchase_id).toBe(soldUnit.purchase_id);
+  });
+
+  it("15B. Reject duplicate IMEI assignment to another unit", () => {
+    const availableUnit = db.prepare("SELECT id FROM units WHERE imei1 = ?").get(testImei2) as any;
+    expect(availableUnit).toBeDefined();
+
+    expect(() => {
+      assignUnitIMEI(db, availableUnit.id, "SOLD-SERIAL-ASSIGN-0001", true);
+    }).toThrow(/already exists on another inventory unit/);
+
+    const unchanged = db.prepare("SELECT imei1, status FROM units WHERE id = ?").get(availableUnit.id) as any;
+    expect(unchanged.imei1).toBe(testImei2);
+    expect(unchanged.status).toBe("available");
   });
 
   it("16. Verify customer payment records ₹5,000 & customer due is zero", () => {

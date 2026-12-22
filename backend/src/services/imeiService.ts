@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { uid } from "../../../shared/utils/format";
 import type { Unit, UnitStatus } from "../../../shared/types";
+import { logAudit } from "./auditService";
 
 export interface IMEIValidationResult {
   valid: boolean;
@@ -70,6 +71,38 @@ export function checkDuplicate(db: DatabaseSync, imei: string, excludeUnitId?: s
     : db.prepare(query).get(clean, clean, clean);
 
   return Boolean(row);
+}
+
+/**
+ * Assign an actual IMEI to an existing inventory unit.
+ * Only imei1 is updated; sale, customer, status and purchase links remain untouched.
+ */
+export function assignUnitIMEI(
+  db: DatabaseSync,
+  unitId: string,
+  imei: string,
+  replaceExisting = false
+) {
+  const clean = String(imei || "").trim();
+  if (!clean) throw new Error("IMEI cannot be empty");
+  if (!/^\d{14,16}$/.test(clean) && clean.length < 8) {
+    throw new Error("Invalid IMEI/Serial format: minimum 8 characters required");
+  }
+
+  const unit = db.prepare("SELECT id, imei1 FROM units WHERE id = ?").get(unitId) as
+    | { id: string; imei1: string }
+    | undefined;
+
+  if (!unit) throw new Error("Inventory unit not found");
+  if (unit.imei1 && !replaceExisting) {
+    throw new Error("This unit already has an IMEI. Confirm replacement first.");
+  }
+  if (checkDuplicate(db, clean, unitId)) {
+    throw new Error(`IMEI '${clean}' already exists on another inventory unit`);
+  }
+
+  db.prepare("UPDATE units SET imei1 = ? WHERE id = ?").run(clean, unitId);
+  return { success: true, id: unitId, imei: clean };
 }
 
 /**
@@ -149,11 +182,11 @@ export function createIMEI(
     id,
     productId: data.productId,
     imei1: cleanImei,
-    imei2: data.imei2?.trim(),
-    serial: data.serial?.trim(),
+    ...(data.imei2?.trim() ? { imei2: data.imei2.trim() } : {}),
+    ...(data.serial?.trim() ? { serial: data.serial.trim() } : {}),
     purchasePrice: data.purchasePrice,
     status,
-    purchaseId: data.purchaseId,
+    ...(data.purchaseId ? { purchaseId: data.purchaseId } : {}),
   };
 }
 
@@ -183,4 +216,117 @@ export function markReturned(db: DatabaseSync, unitId: string): void {
  */
 export function markRepair(db: DatabaseSync, unitId: string): void {
   db.prepare("UPDATE units SET status = 'in_repair' WHERE id = ?").run(unitId);
+}
+
+
+/**
+ * Correct an IMEI against its original purchase without changing stock,
+ * sale, customer, status, quantity, or financial records.
+ */
+export function correctPurchaseUnitIMEI(
+  db: DatabaseSync,
+  purchaseId: string,
+  unitId: string,
+  imei: string,
+  actor: { id: string; name: string },
+  reason: string
+) {
+  const clean = String(imei || "").trim();
+  const cleanReason = String(reason || "").trim();
+
+  if (!clean) throw new Error("IMEI cannot be empty");
+  if (!/^\d{14,16}$/.test(clean) && clean.length < 8) {
+    throw new Error("Invalid IMEI/Serial format: minimum 8 characters required");
+  }
+  if (!cleanReason) throw new Error("Correction reason is required");
+
+  db.exec("BEGIN IMMEDIATE");
+
+  try {
+    const unit = db.prepare(`
+      SELECT id, business_id, purchase_id, product_id, imei1,
+             status, sale_id, customer_id
+      FROM units
+      WHERE id = ?
+    `).get(unitId) as any;
+
+    if (!unit) throw new Error("Inventory unit not found");
+    if (!unit.purchase_id || unit.purchase_id !== purchaseId) {
+      throw new Error("This unit does not belong to the selected purchase");
+    }
+
+    const purchase = db.prepare(
+      "SELECT id FROM purchases WHERE id = ?"
+    ).get(purchaseId);
+
+    if (!purchase) throw new Error("Purchase not found");
+
+    if (checkDuplicate(db, clean, unitId)) {
+      throw new Error(`IMEI '${clean}' already exists on another inventory unit`);
+    }
+
+    const oldImei = String(unit.imei1 || "");
+
+    if (oldImei === clean) {
+      db.exec("COMMIT");
+      return {
+        success: true,
+        id: unitId,
+        imei: clean,
+        unchanged: true
+      };
+    }
+
+    db.prepare(
+      "UPDATE units SET imei1 = ? WHERE id = ? AND purchase_id = ?"
+    ).run(clean, unitId, purchaseId);
+
+    const saleItems = db.prepare(
+      "UPDATE sale_items SET imei = ? WHERE unit_id = ?"
+    ).run(clean, unitId);
+
+    const stockMovements = db.prepare(
+      "UPDATE stock_movements SET imei = ? WHERE unit_id = ?"
+    ).run(clean, unitId);
+
+    logAudit(db, {
+      businessId: unit.business_id || "biz_default",
+      userId: actor.id,
+      userName: actor.name,
+      action: "UPDATE",
+      module: "PURCHASE_UNIT_IMEI",
+      recordId: unitId,
+      oldValue: {
+        purchaseId,
+        unitId,
+        imei: oldImei,
+        status: unit.status,
+        saleId: unit.sale_id,
+        customerId: unit.customer_id
+      },
+      newValue: {
+        purchaseId,
+        unitId,
+        imei: clean,
+        saleItemsUpdated: saleItems.changes,
+        stockMovementsUpdated: stockMovements.changes
+      },
+      reason: cleanReason
+    });
+
+    db.exec("COMMIT");
+
+    return {
+      success: true,
+      id: unitId,
+      imei: clean,
+      saleItemsUpdated: saleItems.changes,
+      stockMovementsUpdated: stockMovements.changes
+    };
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {}
+    throw error;
+  }
 }

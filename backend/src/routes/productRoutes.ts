@@ -1,6 +1,6 @@
 import { getProducts } from "../repositories/repository";
 import { checkEmployeePermission } from "../services/permissionService";
-import { addProduct, addUnits, deleteProduct, updateProduct } from "../services/stockService";
+import { addProduct, addUnits, updateProduct } from "../services/stockService";
 import { bulkImportHierarchyAndProducts } from "../services/categoryService";
 import { errorResponse, jsonResponse, type RouteContext } from "./types";
 
@@ -26,14 +26,15 @@ export async function productRoutes({ request, url, pathname, method, db }: Rout
     // Search products by barcode, sku, model
     const prod = db.prepare(`
       SELECT * FROM products
-      WHERE barcode = ? OR sku = ? OR model LIKE ?
+      WHERE COALESCE(is_active, 1) = 1
+        AND (barcode = ? OR sku = ? OR model LIKE ?)
     `).get(code, code, `%${code}%`) as any;
 
     if (!prod) {
       // Also check if code is an IMEI
       const unit = db.prepare("SELECT * FROM units WHERE imei1 = ? OR imei2 = ?").get(code, code) as any;
       if (unit) {
-        const unitProd = db.prepare("SELECT * FROM products WHERE id = ?").get(unit.product_id) as any;
+        const unitProd = db.prepare("SELECT * FROM products WHERE id = ? AND COALESCE(is_active, 1) = 1").get(unit.product_id) as any;
         return jsonResponse({ found: true, type: "IMEI", unit, product: unitProd });
       }
       return jsonResponse({ found: false, code });
@@ -71,20 +72,10 @@ export async function productRoutes({ request, url, pathname, method, db }: Rout
       return jsonResponse(updateProduct(db, id, body));
     }
     if (method === "DELETE") {
-      const empId = request.headers.get("x-employee-id");
-      if (empId) {
-        const allowed = checkEmployeePermission(db, empId, "Products", "DELETE");
-        if (!allowed) {
-          return jsonResponse({ error: "Unauthorized: Missing PRODUCT_DELETE permission", success: false }, 403);
-        }
-      }
-      const force = url.searchParams.get("force") === "true";
-      try {
-        const result = deleteProduct(db, id, force);
-        return jsonResponse(result);
-      } catch (err: any) {
-        return errorResponse(err.message || "Failed to delete product", 400);
-      }
+      return errorResponse(
+        "Direct deletion is disabled. Use the administrator OTP deletion workflow.",
+        403
+      );
     }
   }
 

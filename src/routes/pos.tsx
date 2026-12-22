@@ -17,7 +17,6 @@ import { CATEGORIES, PAYMENT_MODES, type InterestType, type LineItem, type Payme
 import { cn } from "@/lib/utils";
 import { cleanBarcodeImei, playScanBeep } from "@/lib/barcodeScannerHelper";
 import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
-import { AdminPinModal } from "@/components/AdminPinModal";
 import { InvoiceModal } from "@/components/invoice/InvoiceModal";
 import { saleToInvoiceProps } from "@/components/invoice/invoiceAdapters";
 import { EMICalculator } from "@/components/EMICalculator";
@@ -84,6 +83,7 @@ function POS() {
   const [held, setHeld] = useState<Held[]>([]);
   const [invoice, setInvoice] = useState<Sale | null>(null);
   const [invoiceType, setInvoiceType] = useState<"GST" | "NON_GST">("GST");
+  const [gstMode, setGstMode] = useState<"EXCLUSIVE" | "INCLUSIVE">("EXCLUSIVE");
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("template_modern");
 
   // Fast Bill mode state
@@ -253,11 +253,6 @@ function POS() {
 
   // Shortcuts, Barcode Scanner & Admin PIN Modals
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [pinModalOpen, setPinModalOpen] = useState(false);
-  const [pinAction, setPinAction] = useState("");
-  const [pinReasonPrompt, setPinReasonPrompt] = useState("Reason for privileged action *");
-  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
-  const [discountAuthorized, setDiscountAuthorized] = useState(false);
   const [scanStatus, setScanStatus] = useState<string | null>(null);
 
   const queryInputRef = useRef<HTMLInputElement>(null);
@@ -291,8 +286,21 @@ function POS() {
   const gross = items.reduce((a, i) => a + i.price * i.qty, 0);
   const tax = invoiceType === "NON_GST"
     ? 0
-    : items.reduce((a, i) => a + (i.price * i.qty * i.gst) / (100 + i.gst), 0);
-  const total = Math.max(0, gross - discount);
+    : Math.round(
+        items.reduce(
+          (a, i) =>
+            a +
+            (gstMode === "EXCLUSIVE"
+              ? (i.price * i.qty * i.gst) / 100
+              : (i.price * i.qty * i.gst) / (100 + i.gst)),
+          0,
+        ) * 100,
+      ) / 100;
+  const taxableValue = gstMode === "EXCLUSIVE" ? gross : gross - tax;
+  const total = Math.max(
+    0,
+    Math.round((gross + (gstMode === "EXCLUSIVE" ? tax : 0) - discount) * 100) / 100,
+  );
 
   // Partial / Custom Paid calculation
   const effectivePaidAmount =
@@ -419,7 +427,6 @@ function POS() {
   const clearBill = () => {
     setItems([]);
     setDiscount(0);
-    setDiscountAuthorized(false);
     setCustomerNote("");
     setCustomerId("c0");
     setCustomPaidAmount(null);
@@ -629,18 +636,8 @@ function POS() {
   };
 
   const requestPriceOverride = (idx: number, newPrice: number) => {
-    const item = items[idx];
-    if (!item) return;
-    if (newPrice < item.costPrice) {
-      setPinAction("PRICE_OVERRIDE_BELOW_COST");
-      setPinReasonPrompt(`Authorizing rate ₹${newPrice} below cost ₹${item.costPrice} for ${item.name} *`);
-      setPendingAction(() => () => {
-        patchItem(idx, { price: newPrice });
-      });
-      setPinModalOpen(true);
-    } else {
-      patchItem(idx, { price: newPrice });
-    }
+    if (!items[idx]) return;
+    patchItem(idx, { price: newPrice });
   };
 
   const complete = (quotation = false) => {
@@ -680,47 +677,10 @@ function POS() {
       }
     }
 
-    // Check high discount authorization (> ₹1000 or > 20% of gross)
-    if (!quotation && discount > 1000 && !discountAuthorized) {
-      setPinAction("HIGH_DISCOUNT_AUTHORIZATION");
-      setPinReasonPrompt(`Authorizing special counter discount of ₹${discount} *`);
-      setPendingAction(() => () => {
-        setDiscountAuthorized(true);
-        const sale = recordSale({
-          customerId,
-          invoiceType,
-          selectedTemplateId,
-          items,
-          discount,
-          customerNote: customerNote.trim() || undefined,
-          note: customerNote.trim() || undefined,
-          payments: buildPayments(),
-          quotation: false,
-          isEmi: isEmiSale,
-          emiCompanyId: isEmiSale ? selectedEmiCompany : undefined,
-          emiDownPayment: isEmiSale ? down : undefined,
-          emiFinancedAmount: isEmiSale ? financed : undefined,
-          financeReferenceNumber: isEmiSale ? emiReference : undefined,
-          expectedPaymentDate: isEmiSale ? (emiExpectedDate || undefined) : undefined,
-          interestRate: isEmiSale ? emiInterestRate : undefined,
-          interestType: isEmiSale ? emiInterestType : undefined,
-          tenureMonths: isEmiSale ? emiTenureMonths : undefined,
-          firstEmiDate: isEmiSale ? (emiExpectedDate || undefined) : undefined,
-        });
-        setLastCompletedSale(sale);
-        setSuccessModalOpen(true);
-        clearBill();
-        if (isFastBillMode) {
-          queryInputRef.current?.focus();
-        }
-      });
-      setPinModalOpen(true);
-      return;
-    }
-
     const sale = recordSale({
       customerId,
       invoiceType,
+      gstMode,
       selectedTemplateId,
       items,
       discount,
@@ -773,9 +733,6 @@ function POS() {
       if (e.key === "Escape") {
         if (scannerOpen) {
           setScannerOpen(false);
-          e.preventDefault();
-        } else if (pinModalOpen) {
-          setPinModalOpen(false);
           e.preventDefault();
         } else if (changeCustomerModalOpen) {
           setChangeCustomerModalOpen(false);
@@ -861,7 +818,7 @@ function POS() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [items, invoice, scannerOpen, changeCustomerModalOpen, collectDueOpen, quickCustModalOpen, successModalOpen, pinModalOpen, discount, customerId, discountAuthorized, lastCompletedSale]);
+  }, [items, invoice, scannerOpen, changeCustomerModalOpen, collectDueOpen, quickCustModalOpen, successModalOpen, discount, customerId, lastCompletedSale]);
 
   // STEP 1: CUSTOMER DETAILS (Rendered first on New Sale before product billing screen)
   if (saleStep === "customer") {
@@ -1932,11 +1889,30 @@ function POS() {
               </div>
             </div>
 
+            {invoiceType === "GST" && (
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-white/70 p-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setGstMode("EXCLUSIVE")}
+                  className={`rounded-md py-1.5 ${gstMode === "EXCLUSIVE" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                >
+                  GST Extra (+18%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGstMode("INCLUSIVE")}
+                  className={`rounded-md py-1.5 ${gstMode === "INCLUSIVE" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}
+                >
+                  GST Included
+                </button>
+              </div>
+            )}
+
             {/* 4. LIVE SUMMARY BOX */}
             <div className="glass-strong space-y-1.5 rounded-xl border border-border/80 p-3 text-[12px] bg-white/70">
               <div className="flex justify-between text-muted-foreground">
                 <span>Taxable Value</span>
-                <span className="num">{inr2(gross - tax)}</span>
+                <span className="num">{inr2(taxableValue)}</span>
               </div>
               {invoiceType === "GST" && (
                 <div className="flex justify-between text-muted-foreground">
@@ -2104,23 +2080,6 @@ function POS() {
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onDetected={handleScanDetected}
-      />
-
-      {/* ADMIN PIN MODAL */}
-      <AdminPinModal
-        open={pinModalOpen}
-        onClose={() => {
-          setPinModalOpen(false);
-          setPendingAction(null);
-        }}
-        action={pinAction}
-        reasonPrompt={pinReasonPrompt}
-        onAuthorized={() => {
-          if (pendingAction) {
-            pendingAction();
-            setPendingAction(null);
-          }
-        }}
       />
 
       {/* PRICE ADJUST MODAL */}

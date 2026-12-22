@@ -40,8 +40,8 @@ export function openOrderWhatsAppChat(
  */
 export function generateOrderWhatsAppMessage(
   paramsOrOrder: GenerateOrderWhatsAppParams | CustomerOrder,
-  shopNameArg = "SHRI SAI MOBILE",
-  shopPhoneArg = "8770758326"
+  shopNameArg = "Store",
+  shopPhoneArg = ""
 ): string {
   let template: OrderWhatsAppTemplate = "CONFIRMED";
   let order: CustomerOrder;
@@ -108,7 +108,7 @@ export function generateOrderWhatsAppMessage(
       "Thank you for shopping with us! We look forward to serving you again.",
       `📞 For support: ${shopPhone}`,
       "",
-      "SHRI SAI MOBILE — NO NEED TO WORRY",
+      "Thank you for your business!",
     ].join("\n");
   }
 

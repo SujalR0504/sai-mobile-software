@@ -12,6 +12,7 @@ import { getDefaultCashAccount, getPaymentAccountById, recordAccountTransaction 
 export interface CreateSaleInput {
   customerId: string;
   invoiceType?: "GST" | "NON_GST";
+  gstMode?: "EXCLUSIVE" | "INCLUSIVE";
   selectedTemplateId?: string;
   items: LineItem[];
   discount: number;
@@ -96,14 +97,25 @@ export function createSale(db: DatabaseSync, input: CreateSaleInput): Sale {
   // Calculate pricing
   const gross = input.items.reduce((sum, item) => sum + item.price * item.qty, 0);
   const discount = Math.max(0, input.discount || 0);
-  const total = Math.max(0, gross - discount);
+  const isExclusive = invoiceType === "GST" && input.gstMode === "EXCLUSIVE";
   const tax = invoiceType === "NON_GST"
     ? 0
-    : input.items.reduce((sum, item) => {
-        const itemGst = item.gst !== undefined && item.gst !== null ? Number(item.gst) : 18;
-        return sum + (item.price * item.qty * itemGst) / (100 + itemGst);
-      }, 0);
-  const subtotal = Math.round(total - (isNaN(tax) ? 0 : tax));
+    : Math.round(
+        input.items.reduce((sum, item) => {
+          const itemGst = item.gst !== undefined && item.gst !== null ? Number(item.gst) : 18;
+          return (
+            sum +
+            (isExclusive
+              ? (item.price * item.qty * itemGst) / 100
+              : (item.price * item.qty * itemGst) / (100 + itemGst))
+          );
+        }, 0) * 100,
+      ) / 100;
+  const total = Math.max(
+    0,
+    Math.round((gross + (isExclusive ? (isNaN(tax) ? 0 : tax) : 0) - discount) * 100) / 100,
+  );
+  const subtotal = Math.round((total - (isNaN(tax) ? 0 : tax)) * 100) / 100;
   const isQuotation = Boolean(input.quotation);
 
   // Initialize payments if not provided
@@ -337,7 +349,7 @@ export function createSale(db: DatabaseSync, input: CreateSaleInput): Sale {
       input.customerId,
       discount,
       subtotal,
-      Math.round(tax),
+      tax,
       total,
       paid,
       isQuotation ? 1 : 0,
@@ -629,7 +641,7 @@ export function createSale(db: DatabaseSync, input: CreateSaleInput): Sale {
       items: input.items,
       discount,
       subtotal,
-      tax: Math.round(tax),
+      tax: tax,
       total,
       paid,
       payments: input.payments,
@@ -807,7 +819,8 @@ export function cancelSaleInvoice(
   saleIdOrOpts: string | { saleId: string; reason: string; cancelledBy?: string; user?: string; employeeId?: string; role?: string },
   reasonArg?: string,
   userArg = "Admin",
-  employeeIdArg?: string
+  employeeIdArg?: string,
+  manageTransaction = true
 ): { success: boolean; id: string; invoiceNo: string; status: string } {
   let saleId: string;
   let reason: string;
@@ -854,7 +867,10 @@ export function cancelSaleInvoice(
   const items = db.prepare("SELECT * FROM sale_items WHERE sale_id = ?").all(saleId) as any[];
   const payments = db.prepare("SELECT * FROM sale_payments WHERE sale_id = ?").all(saleId) as any[];
 
-  db.exec("BEGIN TRANSACTION;");
+  if (manageTransaction) {
+    db.exec("BEGIN TRANSACTION;");
+  }
+
   try {
     const now = new Date().toISOString();
 
@@ -920,7 +936,9 @@ export function cancelSaleInvoice(
       adminApprovedBy: user,
     });
 
-    db.exec("COMMIT;");
+    if (manageTransaction) {
+      db.exec("COMMIT;");
+    }
 
     return {
       success: true,
@@ -929,7 +947,9 @@ export function cancelSaleInvoice(
       status: "CANCELLED",
     };
   } catch (err) {
-    db.exec("ROLLBACK;");
+    if (manageTransaction) {
+      db.exec("ROLLBACK;");
+    }
     throw err;
   }
 }

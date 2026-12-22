@@ -15,6 +15,9 @@ import {
   recordPurchasePayment,
 } from "../services/purchaseService";
 import { errorResponse, jsonResponse, type RouteContext } from "./types";
+import { updatePurchase } from "../services/purchaseEditService";
+import { getSessionUser } from "../services/sessionService";
+import { correctPurchaseUnitIMEI } from "../services/imeiService";
 
 export async function purchaseRoutes({ request, url, pathname, method, db }: RouteContext): Promise<Response | null> {
   // Next Invoice No
@@ -53,7 +56,7 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
   // Purchase Attachments
   const purchaseAttachmentsMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/attachments$/);
   if (purchaseAttachmentsMatch) {
-    const purchaseId = purchaseAttachmentsMatch[1];
+    const purchaseId = purchaseAttachmentsMatch[1]!;
     if (method === "GET") {
       return jsonResponse(getPurchaseAttachments(db, purchaseId));
     }
@@ -75,7 +78,7 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
 
   const attachmentDeleteMatch = pathname.match(/^\/api\/purchases\/attachments\/([^/]+)$/);
   if (attachmentDeleteMatch && method === "DELETE") {
-    const id = attachmentDeleteMatch[1];
+    const id = attachmentDeleteMatch[1]!;
     deletePurchaseAttachment(db, id);
     return jsonResponse({ success: true, id });
   }
@@ -83,7 +86,7 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
   // Purchase Payments
   const purchasePaymentsMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/payments$/);
   if (purchasePaymentsMatch) {
-    const purchaseId = purchasePaymentsMatch[1];
+    const purchaseId = purchasePaymentsMatch[1]!;
     if (method === "GET") {
       return jsonResponse(getPurchasePayments(db, purchaseId));
     }
@@ -107,15 +110,64 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
 
   const purchasePaymentDeleteMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/payments\/([^/]+)$/);
   if (purchasePaymentDeleteMatch && method === "DELETE") {
-    const paymentId = purchasePaymentDeleteMatch[2];
+    const paymentId = purchasePaymentDeleteMatch[2]!;
     const result = deletePurchasePayment(db, paymentId);
     return jsonResponse(result);
+  }
+
+
+  // Correct IMEI on an existing purchase unit without changing stock or sale state.
+  const purchaseUnitImeiMatch = pathname.match(
+    /^\/api\/purchases\/([^/]+)\/units\/([^/]+)\/imei$/
+  );
+  if (purchaseUnitImeiMatch && method === "PATCH") {
+    const sessionUser = getSessionUser(db, request);
+    if (!sessionUser) return errorResponse("Authentication required", 401, "UNAUTHORIZED");
+    if (!["OWNER", "ADMIN"].includes(String(sessionUser.role).toUpperCase())) {
+      return errorResponse("Only OWNER or ADMIN can correct purchase unit IMEI", 403, "FORBIDDEN");
+    }
+
+    try {
+      const body = await request.json();
+      const result = correctPurchaseUnitIMEI(
+        db,
+        purchaseUnitImeiMatch[1]!,
+        purchaseUnitImeiMatch[2]!,
+        String(body.imei || ""),
+        { id: sessionUser.id, name: sessionUser.name },
+        String(body.reason || "")
+      );
+      return jsonResponse(result);
+    } catch (error: any) {
+      return errorResponse(error.message || "Purchase unit IMEI correction failed", 400, "PURCHASE_IMEI_CORRECTION_FAILED");
+    }
+  }
+
+  // Edit Purchase - OWNER / ADMIN only
+  const editPurchaseMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
+  if (editPurchaseMatch && method === "PUT") {
+    const sessionUser = getSessionUser(db, request);
+    if (!sessionUser) return errorResponse("Authentication required", 401, "UNAUTHORIZED");
+    if (!["OWNER", "ADMIN"].includes(String(sessionUser.role).toUpperCase())) {
+      return errorResponse("Only OWNER or ADMIN can edit purchases", 403, "FORBIDDEN");
+    }
+
+    try {
+      const body = await request.json();
+      const updated = updatePurchase(db, editPurchaseMatch[1]!, body, {
+        id: sessionUser.id,
+        name: sessionUser.name
+      });
+      return jsonResponse(updated);
+    } catch (error: any) {
+      return errorResponse(error.message || "Purchase update failed", 400, "PURCHASE_UPDATE_FAILED");
+    }
   }
 
   // Single Purchase
   const purchaseMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
   if (purchaseMatch && method === "GET") {
-    const id = purchaseMatch[1];
+    const id = purchaseMatch[1]!;
     const purchase = getPurchaseById(db, id);
     if (!purchase) return errorResponse("Purchase not found", 404, "NOT_FOUND");
     return jsonResponse(purchase);

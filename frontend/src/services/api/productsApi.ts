@@ -10,9 +10,25 @@ export const productsApi = {
   updateProduct: (id: string, patch: Partial<Product>) =>
     apiClient.patch<Product>(`/api/products/${id}`, patch),
 
-  deleteProduct: (id: string, force = false) =>
-    apiClient.delete<{ success: boolean; id: string; name: string }>(
-      `/api/products/${id}${force ? "?force=true" : ""}`
+  requestDeletionOtp: (input: {
+    action: "DELETE_PRODUCT" | "DELETE_MODEL";
+    recordId: string;
+    reason: string;
+  }) =>
+    apiClient.post<{ success: boolean; message: string; expiresInSeconds: number; resendAfterSeconds: number }>(
+      "/api/admin-deletions/request-otp",
+      input
+    ),
+
+  confirmDeletion: (input: {
+    action: "DELETE_PRODUCT" | "DELETE_MODEL";
+    recordId: string;
+    reason: string;
+    otp: string;
+  }) =>
+    apiClient.post<{ success: boolean; id: string; action: string; message: string }>(
+      "/api/admin-deletions/confirm",
+      input
     ),
 
   addUnits: (productId: string, rows: Array<Omit<Unit, "id" | "productId" | "status">>) =>

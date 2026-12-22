@@ -98,14 +98,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/shri_sai_logo.png"
-              alt={db.settings?.shopName || "Shri Sai Mobile"}
-              className={cn(
-                "rounded-xl object-contain bg-black shadow-md border border-border/40 p-0.5 shrink-0 transition-all",
-                collapsed ? "size-9" : "size-10",
-              )}
-            />
+            {db.settings?.logoUrl && (
+              <img
+                src={db.settings.logoUrl}
+                alt={db.settings?.shopName || "Shop logo"}
+                className={cn(
+                  "rounded-xl object-contain bg-black shadow-md border border-border/40 p-0.5 shrink-0 transition-all",
+                  collapsed ? "size-9" : "size-10",
+                )}
+              />
+            )}
             {!collapsed && (
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13.5px] font-bold tracking-tight text-foreground">
@@ -237,11 +239,13 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               {collapsed ? <PanelLeft className="size-4" /> : <PanelLeftClose className="size-4" />}
             </button>
-            <img
-              src="/shri_sai_logo.png"
-              alt="Logo"
-              className="size-8 rounded-lg object-contain bg-black border border-border/40 p-0.5 md:hidden shrink-0"
-            />
+            {db.settings?.logoUrl && (
+              <img
+                src={db.settings.logoUrl}
+                alt={db.settings?.shopName || "Shop logo"}
+                className="size-8 rounded-lg object-contain bg-black border border-border/40 p-0.5 md:hidden shrink-0"
+              />
+            )}
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[15px] sm:text-[16px] font-bold tracking-tight text-foreground">

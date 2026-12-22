@@ -10,6 +10,7 @@ export function getUnits(db: DatabaseSync): Unit[] {
     imei2: r.imei2 ?? undefined,
     serial: r.serial ?? undefined,
     purchasePrice: r.purchase_price,
+    originalPurchaseRate: r.original_purchase_rate ?? undefined,
     sellingPrice: r.selling_price ?? undefined,
     status: r.status as UnitStatus,
     purchaseId: r.purchase_id ?? undefined,

@@ -21,8 +21,10 @@ import { inr } from "@/lib/format";
 import { CATEGORIES, type Category, type Product } from "@/lib/types";
 import { QuickProductModal } from "@/components/QuickProductModal";
 import { ExcelProductImportModal } from "@/components/products/ExcelProductImportModal";
+import { OnlineModelCatalogue } from "@/components/products/OnlineModelCatalogue";
 import { ProductImeiModal } from "@/components/products/ProductImeiModal";
 import { Scan } from "lucide-react";
+import { productsApi } from "@/services/api/productsApi";
 
 export const Route = createFileRoute("/products")({
   head: () => ({
@@ -33,7 +35,7 @@ export const Route = createFileRoute("/products")({
 
 export function ProductsPage() {
   const { db, addProduct, updateProduct, deleteProduct, addUnits, refreshFromBackend } = useStore();
-  const [activeTab, setActiveTab] = useState<"catalog" | "hierarchy">("catalog");
+  const [activeTab, setActiveTab] = useState<"catalog" | "models" | "hierarchy">("catalog");
   const [query, setQuery] = useState("");
   const [catFilter, setCatFilter] = useState("All");
   const [modalOpen, setModalOpen] = useState(false);
@@ -43,7 +45,20 @@ export function ProductsPage() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleteOtp, setDeleteOtp] = useState("");
+  const [deleteOtpSent, setDeleteOtpSent] = useState(false);
+  const [isRequestingDeleteOtp, setIsRequestingDeleteOtp] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Model deletion OTP state
+  const [modelToDelete, setModelToDelete] = useState<any | null>(null);
+  const [modelDeleteModalOpen, setModelDeleteModalOpen] = useState(false);
+  const [modelDeleteReason, setModelDeleteReason] = useState("");
+  const [modelDeleteOtp, setModelDeleteOtp] = useState("");
+  const [modelDeleteOtpSent, setModelDeleteOtpSent] = useState(false);
+  const [modelDeleteError, setModelDeleteError] = useState("");
+  const [isRequestingModelOtp, setIsRequestingModelOtp] = useState(false);
 
   // Category Hierarchy State
   const [hierarchy, setHierarchy] = useState<any[]>([]);
@@ -54,6 +69,8 @@ export function ProductsPage() {
 
   const [brandSearch, setBrandSearch] = useState("");
   const [modelSearch, setModelSearch] = useState("");
+  const [modelsCompanyId, setModelsCompanyId] = useState("");
+  const [modelsTabSearch, setModelsTabSearch] = useState("");
 
   const [quickProductModalOpen, setQuickProductModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
@@ -182,6 +199,7 @@ export function ProductsPage() {
           if (!list.some((item) => item.id === b.id)) {
             list.push({
               id: b.id,
+              categoryId: c.id,
               subcategoryId: s.id,
               subcategoryName: s.name,
               categoryName: c.name,
@@ -367,24 +385,71 @@ export function ProductsPage() {
   const openDeleteModal = (p: Product) => {
     setProductToDelete(p);
     setDeleteError("");
+    setDeleteReason("");
+    setDeleteOtp("");
+    setDeleteOtpSent(false);
     setDeleteModalOpen(true);
   };
 
-  const handleConfirmDelete = async (force = false) => {
+  const handleRequestDeleteOtp = async () => {
     if (!productToDelete) return;
+    if (deleteReason.trim().length < 5) {
+      setDeleteError("Please enter a deletion reason (minimum 5 characters).");
+      return;
+    }
+
+    setIsRequestingDeleteOtp(true);
+    setDeleteError("");
+
+    try {
+      await productsApi.requestDeletionOtp({
+        action: "DELETE_PRODUCT",
+        recordId: productToDelete.id,
+        reason: deleteReason.trim(),
+      });
+      setDeleteOtpSent(true);
+      setDeleteError("");
+    } catch (err: any) {
+      setDeleteError(err.message || "Failed to send deletion OTP.");
+    } finally {
+      setIsRequestingDeleteOtp(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!productToDelete || !deleteOtpSent) return;
+    if (!/^\d{6}$/.test(deleteOtp.trim())) {
+      setDeleteError("Enter the 6-digit OTP sent to the administrator email.");
+      return;
+    }
+
     setIsDeleting(true);
     setDeleteError("");
+
     try {
-      await deleteProduct(productToDelete.id, force);
-      setToastMsg(`Product "${productToDelete.name}" deleted successfully.`);
+      await productsApi.confirmDeletion({
+        action: "DELETE_PRODUCT",
+        recordId: productToDelete.id,
+        reason: deleteReason.trim(),
+        otp: deleteOtp.trim(),
+      });
+
+      await deleteProduct(productToDelete.id);
+      setToastMsg("Product deletion completed. Existing transaction history is preserved.");
       setDeleteModalOpen(false);
       setProductToDelete(null);
+      setDeleteReason("");
+      setDeleteOtp("");
+      setDeleteOtpSent(false);
+
       if (modalOpen && editingProduct?.id === productToDelete.id) {
         setModalOpen(false);
         setEditingProduct(null);
       }
+
+      await refreshFromBackend();
     } catch (err: any) {
-      setDeleteError(err.message || "Failed to delete product");
+      setDeleteError(err.message || "Product deletion failed.");
     } finally {
       setIsDeleting(false);
     }
@@ -848,10 +913,70 @@ export function ProductsPage() {
     loadHierarchy();
   };
 
-  const deleteModel = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this model?")) return;
-    await fetch(`/api/models/${id}`, { method: "DELETE" });
-    loadHierarchy();
+  const openModelDeleteModal = (model: any) => {
+    setModelToDelete(model);
+    setModelDeleteReason("");
+    setModelDeleteOtp("");
+    setModelDeleteOtpSent(false);
+    setModelDeleteError("");
+    setModelDeleteModalOpen(true);
+  };
+
+  const handleRequestModelDeleteOtp = async () => {
+    if (!modelToDelete) return;
+    if (modelDeleteReason.trim().length < 5) {
+      setModelDeleteError("Please enter a deletion reason (minimum 5 characters).");
+      return;
+    }
+
+    setIsRequestingModelOtp(true);
+    setModelDeleteError("");
+
+    try {
+      await productsApi.requestDeletionOtp({
+        action: "DELETE_MODEL",
+        recordId: modelToDelete.id,
+        reason: modelDeleteReason.trim(),
+      });
+      setModelDeleteOtpSent(true);
+    } catch (err: any) {
+      setModelDeleteError(err.message || "Failed to send model deletion OTP.");
+    } finally {
+      setIsRequestingModelOtp(false);
+    }
+  };
+
+  const handleConfirmModelDelete = async () => {
+    if (!modelToDelete || !modelDeleteOtpSent) return;
+    if (!/^\d{6}$/.test(modelDeleteOtp.trim())) {
+      setModelDeleteError("Enter the 6-digit OTP sent to the administrator email.");
+      return;
+    }
+
+    setIsDeleting(true);
+    setModelDeleteError("");
+
+    try {
+      await productsApi.confirmDeletion({
+        action: "DELETE_MODEL",
+        recordId: modelToDelete.id,
+        reason: modelDeleteReason.trim(),
+        otp: modelDeleteOtp.trim(),
+      });
+
+      setModelDeleteModalOpen(false);
+      setModelToDelete(null);
+      setModelDeleteReason("");
+      setModelDeleteOtp("");
+      setModelDeleteOtpSent(false);
+      setToastMsg("Model deletion completed.");
+      loadHierarchy();
+      await refreshFromBackend();
+    } catch (err: any) {
+      setModelDeleteError(err.message || "Model deletion failed.");
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   // Summary Metrics
@@ -885,6 +1010,17 @@ export function ProductsPage() {
                 }`}
               >
                 📦 Products Catalog
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("models")}
+                className={`px-3 py-1.5 rounded-md text-[12px] font-semibold transition-all ${
+                  activeTab === "models"
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                📱 Models
               </button>
               <button
                 type="button"
@@ -1085,6 +1221,210 @@ export function ProductsPage() {
             )}
           </Card>
         </>
+      ) : activeTab === "models" ? (
+        <div className="space-y-4">
+          <Card>
+            <CardHead
+              title="Mobile Models"
+              sub="Select a company to quickly view and manage all its mobile models."
+            />
+            <div className="p-4 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_2fr] gap-3">
+                <Field label="Select Company">
+                  <Select
+                    value={modelsCompanyId}
+                    onChange={(e) => {
+                      setModelsCompanyId(e.target.value);
+                      setModelsTabSearch("");
+                    }}
+                  >
+                    <option value="">Choose a company</option>
+                    {allBrands
+                      .filter((b) => b.active)
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                  </Select>
+                </Field>
+                <Field label="Search Models">
+                  <Input
+                    value={modelsTabSearch}
+                    onChange={(e) => setModelsTabSearch(e.target.value)}
+                    placeholder="Search model name or model number..."
+                    disabled={!modelsCompanyId}
+                  />
+                </Field>
+              </div>
+
+              {modelsCompanyId && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+                    <div>
+                      <div className="text-lg font-bold">
+                        {allBrands.find((b) => b.id === modelsCompanyId)?.name}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        {allModels.filter(
+                          (m) => m.brandId === modelsCompanyId && m.active
+                        ).length} active models
+                      </div>
+                    </div>
+                    <Button
+                      onClick={() => {
+                        const selectedBrand = allBrands.find(
+                          (b) => b.id === modelsCompanyId
+                        );
+                        setEditingModel(null);
+                        setModelBrandId(modelsCompanyId);
+                        setModelCatId("");
+                        setModelSubcatId(selectedBrand?.subcategoryId || "");
+                        setModelName("");
+                        setModelNumber("");
+                        setModelYear(new Date().getFullYear());
+                        setModelError("");
+                        setModelModalOpen(true);
+                      }}
+                    >
+                      + Add Model
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {allModels
+                      .filter(
+                        (m) =>
+                          m.brandId === modelsCompanyId &&
+                          m.active &&
+                          (
+                            !modelsTabSearch.trim() ||
+                            m.name.toLowerCase().includes(modelsTabSearch.trim().toLowerCase()) ||
+                            (m.modelNumber || "").toLowerCase().includes(modelsTabSearch.trim().toLowerCase())
+                          )
+                      )
+                      .map((m) => (
+                        <div
+                          key={m.id}
+                          className="rounded-xl border border-border bg-card p-3 flex flex-col gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-bold text-sm break-words">{m.name}</div>
+                            <div className="text-xs text-muted-foreground mt-1">
+                              Model No: {m.modelNumber || "—"}
+                              {m.releaseYear ? ` · ${m.releaseYear}` : ""}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2 mt-auto">
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const company = allBrands.find(
+                                  (b) => b.id === m.brandId
+                                );
+
+                                if (!company) {
+                                  setProductError("Company details not found.");
+                                  return;
+                                }
+
+                                openAddModal();
+
+                                setSelectedCatId(company.categoryId || "");
+                                setSelectedSubcatId(company.subcategoryId || "");
+                                setSelectedBrandId(company.id);
+                                setSelectedModelId(m.id);
+
+                                setForm((prev) => ({
+                                  ...prev,
+                                  name: `${company.name} ${m.name}`.trim(),
+                                  brand: company.name,
+                                  model: m.name,
+                                  category: company.categoryName || prev.category,
+                                  categoryId: company.categoryId || undefined,
+                                  subcategoryId: company.subcategoryId || undefined,
+                                  brandId: company.id,
+                                  modelId: m.id,
+                                }));
+
+                                setActiveTab("catalog");
+                              }}
+                            >
+                              Use Model
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setEditingModel(m);
+                                setModelBrandId(m.brandId);
+                                setModelName(m.name);
+                                setModelNumber(m.modelNumber || "");
+                                setModelYear(m.releaseYear || undefined);
+                                setModelError("");
+                                setModelModalOpen(true);
+                              }}
+                            >
+                              Edit
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="soft"
+                              onClick={() => toggleModelActive(m)}
+                            >
+                              Deactivate
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => openModelDeleteModal(m)}
+                            >
+                              Delete
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+
+                  {allModels.filter(
+                    (m) =>
+                      m.brandId === modelsCompanyId &&
+                      m.active &&
+                      (
+                        !modelsTabSearch.trim() ||
+                        m.name.toLowerCase().includes(modelsTabSearch.trim().toLowerCase()) ||
+                        (m.modelNumber || "").toLowerCase().includes(modelsTabSearch.trim().toLowerCase())
+                      )
+                  ).length === 0 && (
+                    <Empty
+                      title="No models found"
+                      description="Try another search or add a model for this company."
+                    />
+                  )}
+                </>
+              )}
+
+              {!modelsCompanyId && (
+                <Empty
+                  title="Select a company"
+                  description="Choose a mobile company above to see all its active models."
+                />
+              )}
+            </div>
+          </Card>
+
+          <OnlineModelCatalogue
+            brand={allBrands.find((b) => b.id === modelsCompanyId) || null}
+            existingModels={allModels.filter(
+              (m) => m.brandId === modelsCompanyId
+            )}
+            onImported={() => {
+              loadHierarchy();
+              setToastMsg("Online model imported successfully.");
+            }}
+          />
+        </div>
       ) : (
         /* Hierarchy Masters Management Tab */
         <div className="space-y-4">
@@ -1502,7 +1842,7 @@ export function ProductsPage() {
                           <Button
                             size="sm"
                             variant="danger"
-                            onClick={() => deleteModel(m.id)}
+                            onClick={() => openModelDeleteModal(m)}
                           >
                             Delete
                           </Button>
@@ -1824,84 +2164,71 @@ export function ProductsPage() {
         </form>
       </Modal>
 
-      {/* Delete Product Confirmation Modal */}
+      {/* Product deletion requires administrator email OTP */}
       <Modal
         open={deleteModalOpen}
         onClose={() => {
-          if (!isDeleting) {
+          if (!isDeleting && !isRequestingDeleteOtp) {
             setDeleteModalOpen(false);
             setProductToDelete(null);
             setDeleteError("");
           }
         }}
-        title="Delete Product"
+        title="Secure Product Deletion"
       >
         <div className="space-y-4">
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[13px] flex items-start gap-2.5">
-            <span className="text-lg">⚠️</span>
-            <div>
-              <p className="font-semibold">Are you sure you want to delete this product?</p>
-              <p className="text-[12px] text-rose-700 mt-0.5">
-                This will permanently remove the product from your catalog.
-              </p>
-            </div>
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
+            Product history and linked records will be preserved. Products with references
+            will be archived instead of permanently deleted.
           </div>
 
           {productToDelete && (
-            <div className="rounded-lg border border-border bg-slate-50/50 p-3 space-y-2 text-[12.5px]">
-              <div className="flex justify-between items-center py-1 border-b border-border/50">
-                <span className="text-muted-foreground">Product Name:</span>
-                <span className="font-semibold text-foreground">{productToDelete.name}</span>
-              </div>
-              <div className="flex justify-between items-center py-1 border-b border-border/50">
-                <span className="text-muted-foreground">Brand & Model:</span>
-                <span className="font-medium text-foreground">{productToDelete.brand} — {productToDelete.model}</span>
-              </div>
-              {(productToDelete.ram || productToDelete.storage || productToDelete.color) && (
-                <div className="flex justify-between items-center py-1 border-b border-border/50">
-                  <span className="text-muted-foreground">Variant:</span>
-                  <span className="font-medium text-foreground">
-                    {[productToDelete.ram && `${productToDelete.ram} RAM`, productToDelete.storage, productToDelete.color].filter(Boolean).join(" · ")}
-                  </span>
-                </div>
-              )}
-              <div className="flex justify-between items-center py-1 border-b border-border/50">
-                <span className="text-muted-foreground">Category:</span>
-                <span className="font-medium text-foreground">{productToDelete.category}</span>
-              </div>
-              <div className="flex justify-between items-center py-1">
-                <span className="text-muted-foreground">Current Stock:</span>
-                <span className="font-bold text-foreground">
-                  {stockOf(db, productToDelete.id)} {productToDelete.tracked ? "units (IMEI tracked)" : "pcs"}
-                </span>
-              </div>
+            <div className="rounded-lg border border-border bg-slate-50 p-3 text-[12px] space-y-1.5">
+              <div><b>Product:</b> {productToDelete.name}</div>
+              <div><b>Brand / Model:</b> {productToDelete.brand} — {productToDelete.model}</div>
+              <div><b>Current stock:</b> {stockOf(db, productToDelete.id)}</div>
             </div>
+          )}
+
+          <Field label="Reason for deletion *">
+            <Input
+              value={deleteReason}
+              onChange={(e) => setDeleteReason(e.target.value)}
+              placeholder="Enter reason (minimum 5 characters)"
+              maxLength={500}
+              disabled={deleteOtpSent || isDeleting}
+            />
+          </Field>
+
+          {deleteOtpSent && (
+            <>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[12px] text-emerald-800">
+                OTP sent to the configured administrator email. It expires in 5 minutes.
+              </div>
+              <Field label="6-digit email OTP *">
+                <Input
+                  value={deleteOtp}
+                  onChange={(e) => setDeleteOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="Enter 6-digit OTP"
+                  inputMode="numeric"
+                  maxLength={6}
+                  disabled={isDeleting}
+                />
+              </Field>
+            </>
           )}
 
           {deleteError && (
-            <div className="p-3 rounded-md bg-rose-100 border border-rose-300 text-rose-900 text-[12px] space-y-2">
-              <p className="font-semibold">{deleteError}</p>
-              {deleteError.includes("transaction history") && (
-                <div className="pt-2 border-t border-rose-200 flex justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="danger"
-                    disabled={isDeleting}
-                    onClick={() => handleConfirmDelete(true)}
-                  >
-                    {isDeleting ? "Force Deleting..." : "Force Delete Anyway"}
-                  </Button>
-                </div>
-              )}
+            <div className="rounded-md border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-800">
+              {deleteError}
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-border">
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
             <Button
               type="button"
               variant="ghost"
-              disabled={isDeleting}
+              disabled={isDeleting || isRequestingDeleteOtp}
               onClick={() => {
                 setDeleteModalOpen(false);
                 setProductToDelete(null);
@@ -1910,14 +2237,26 @@ export function ProductsPage() {
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              variant="danger"
-              disabled={isDeleting}
-              onClick={() => handleConfirmDelete(false)}
-            >
-              {isDeleting ? "Deleting..." : "Delete Product"}
-            </Button>
+
+            {!deleteOtpSent ? (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={isRequestingDeleteOtp || deleteReason.trim().length < 5}
+                onClick={handleRequestDeleteOtp}
+              >
+                {isRequestingDeleteOtp ? "Sending OTP..." : "Send Email OTP"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={isDeleting || deleteOtp.length !== 6}
+                onClick={handleConfirmDelete}
+              >
+                {isDeleting ? "Verifying..." : "Verify OTP & Delete"}
+              </Button>
+            )}
           </div>
         </div>
       </Modal>
@@ -1934,7 +2273,10 @@ export function ProductsPage() {
         currentStock={targetProduct ? stockOf(db, targetProduct.id) : 0}
         onAddUnits={(productId, rows) => {
           addUnits(productId, rows);
-          setToastMsg(`Successfully added ${rows.length} units with scanned IMEIs!`);
+          const pending = rows.filter((row) => !row.imei1.trim()).length;
+          setToastMsg(
+            `Successfully added ${rows.length} units. ${pending} pending IMEI(s).`
+          );
           setTimeout(() => setToastMsg(""), 4000);
         }}
       />
@@ -2104,6 +2446,103 @@ export function ProductsPage() {
             <Button type="submit">{editingModel ? "Update Model" : "Create Model"}</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Model deletion requires administrator email OTP */}
+      <Modal
+        open={modelDeleteModalOpen}
+        onClose={() => {
+          if (!isDeleting && !isRequestingModelOtp) {
+            setModelDeleteModalOpen(false);
+            setModelToDelete(null);
+            setModelDeleteError("");
+          }
+        }}
+        title="Secure Model Deletion"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[12px] text-amber-900">
+            If products or variants reference this model, it will be deactivated.
+            Otherwise it will be permanently deleted. Existing records are preserved.
+          </div>
+
+          {modelToDelete && (
+            <div className="rounded-lg border border-border bg-slate-50 p-3 text-[12px] space-y-1.5">
+              <div><b>Model:</b> {modelToDelete.name}</div>
+              <div><b>Brand:</b> {modelToDelete.brandName}</div>
+              <div><b>Model number:</b> {modelToDelete.modelNumber || "—"}</div>
+            </div>
+          )}
+
+          <Field label="Reason for deletion *">
+            <Input
+              value={modelDeleteReason}
+              onChange={(e) => setModelDeleteReason(e.target.value)}
+              placeholder="Enter reason (minimum 5 characters)"
+              maxLength={500}
+              disabled={modelDeleteOtpSent || isDeleting}
+            />
+          </Field>
+
+          {modelDeleteOtpSent && (
+            <>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-[12px] text-emerald-800">
+                OTP sent to the configured administrator email. It expires in 5 minutes.
+              </div>
+              <Field label="6-digit email OTP *">
+                <Input
+                  value={modelDeleteOtp}
+                  onChange={(e) => setModelDeleteOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  placeholder="Enter 6-digit OTP"
+                  inputMode="numeric"
+                  maxLength={6}
+                  disabled={isDeleting}
+                />
+              </Field>
+            </>
+          )}
+
+          {modelDeleteError && (
+            <div className="rounded-md border border-rose-200 bg-rose-50 p-3 text-[12px] text-rose-800">
+              {modelDeleteError}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={isDeleting || isRequestingModelOtp}
+              onClick={() => {
+                setModelDeleteModalOpen(false);
+                setModelToDelete(null);
+                setModelDeleteError("");
+              }}
+            >
+              Cancel
+            </Button>
+
+            {!modelDeleteOtpSent ? (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={isRequestingModelOtp || modelDeleteReason.trim().length < 5}
+                onClick={handleRequestModelDeleteOtp}
+              >
+                {isRequestingModelOtp ? "Sending OTP..." : "Send Email OTP"}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={isDeleting || modelDeleteOtp.length !== 6}
+                onClick={handleConfirmModelDelete}
+              >
+                {isDeleting ? "Verifying..." : "Verify OTP & Delete"}
+              </Button>
+            )}
+          </div>
+        </div>
       </Modal>
 
       {/* EXCEL / CSV BULK IMPORT MODAL */}

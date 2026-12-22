@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Card, Field, Input } from "@/components/ui";
 import { useStore } from "@/lib/store";
 
@@ -24,6 +24,20 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [setupChecked, setSetupChecked] = useState(false);
+  const [ownerName, setOwnerName] = useState("");
+  const [ownerEmail, setOwnerEmail] = useState("");
+  const [ownerPassword, setOwnerPassword] = useState("");
+  const [ownerPin, setOwnerPin] = useState("");
+
+  useEffect(() => {
+    fetch("/api/auth/setup-status")
+      .then((res) => res.json())
+      .then((data) => setSetupRequired(Boolean(data.setupRequired)))
+      .catch(() => setError("Unable to check initial setup. Please refresh."))
+      .finally(() => setSetupChecked(true));
+  }, []);
 
   const handlePinDigit = (digit: string) => {
     if (pin.length < 4) {
@@ -96,25 +110,20 @@ export function LoginPage() {
     }
   };
 
-  const selectDemoRole = (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setMode("credentials");
-    setError("");
-  };
-
   return (
     <div className="flex min-h-screen items-center justify-center p-4 bg-radial from-primary/5 via-background to-background">
       <div className="w-full max-w-md space-y-4">
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          <img
-            src="/shri_sai_logo.png"
-            alt={db.settings.shopName}
-            className="inline-block size-16 rounded-2xl object-contain bg-black shadow-lg shadow-primary/25 border border-border/40 p-1"
-          />
+          {db.settings.logoUrl && (
+            <img
+              src={db.settings.logoUrl}
+              alt={db.settings.shopName || "Shop logo"}
+              className="inline-block size-16 rounded-2xl object-contain bg-black shadow-lg shadow-primary/25 border border-border/40 p-1"
+            />
+          )}
           <h1 className="text-xl font-bold tracking-tight text-foreground">
-            {db.settings.shopName}
+            {db.settings.shopName || "Mobile Shop ERP"}
           </h1>
           <p className="text-xs text-muted-foreground uppercase tracking-widest font-medium">
             POS & ERP · Branch 01
@@ -123,7 +132,80 @@ export function LoginPage() {
 
         {/* Login Box */}
         <Card className="p-6 glass-strong shadow-2xl border-border/80">
-          {/* Mode Switcher Tabs */}
+  
+          {setupRequired ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                setError("");
+                try {
+                  const res = await fetch("/api/auth/first-owner", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      name: ownerName,
+                      email: ownerEmail,
+                      password: ownerPassword,
+                      pin: ownerPin,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) {
+                    setError(data.error || "Owner setup failed");
+                    return;
+                  }
+                  localStorage.setItem("erp_user", JSON.stringify(data.user));
+                  navigate({ to: "/" });
+                } catch {
+                  setError("Server connection error");
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              className="space-y-3.5"
+            >
+              <div className="text-center mb-4">
+                <h2 className="text-lg font-bold">First-Time Owner Setup</h2>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Create your owner account to get started.
+                </p>
+              </div>
+
+              <Field label="Owner Name">
+                <Input required minLength={2} value={ownerName}
+                  onChange={(e) => setOwnerName(e.target.value)}
+                  placeholder="Enter owner name" />
+              </Field>
+
+              <Field label="Email">
+                <Input required type="email" value={ownerEmail}
+                  onChange={(e) => setOwnerEmail(e.target.value)}
+                  placeholder="owner@example.com" />
+              </Field>
+
+              <Field label="Password (minimum 8 characters)">
+                <Input required minLength={8} type="password" value={ownerPassword}
+                  onChange={(e) => setOwnerPassword(e.target.value)}
+                  placeholder="Create a secure password" />
+              </Field>
+
+              <Field label="Admin PIN (4 digits)">
+                <Input required type="password" inputMode="numeric"
+                  pattern="[0-9]{4}" maxLength={4} minLength={4}
+                  value={ownerPin}
+                  onChange={(e) => setOwnerPin(e.target.value.replace(/\\D/g, "").slice(0, 4))}
+                  placeholder="Create 4-digit PIN" />
+              </Field>
+
+              <Button type="submit" size="lg" className="w-full font-bold mt-2"
+                disabled={loading || !setupChecked}>
+                {loading ? "Creating Owner..." : "Create Owner Account"}
+              </Button>
+            </form>
+          ) : (
+            <>
+        {/* Mode Switcher Tabs */}
           <div className="grid grid-cols-2 rounded-lg bg-muted p-1 text-xs font-semibold mb-5">
             <button
               type="button"
@@ -248,73 +330,11 @@ export function LoginPage() {
             </form>
           )}
 
-          {/* Quick Demo Accounts */}
-          <div className="mt-6 pt-4 border-t border-border">
-            <div className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-2.5 text-center">
-              Quick 1-Click Demo Logins
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => selectDemoRole("admin@mobilestore.in", "admin123")}
-                className="flex items-center gap-1.5 p-2 rounded-lg border border-border hover:border-primary/40 hover:bg-primary/5 text-left transition-all"
-              >
-                <span>👑</span>
-                <div>
-                  <div className="font-semibold text-[11px]">Owner / Admin</div>
-                  <div className="text-[9.5px] text-muted-foreground">Full ERP Access</div>
-                </div>
-              </button>
 
-              <button
-                type="button"
-                onClick={() => selectDemoRole("sales@mobilestore.in", "sales123")}
-                className="flex items-center gap-1.5 p-2 rounded-lg border border-border hover:border-primary/40 hover:bg-primary/5 text-left transition-all"
-              >
-                <span>💼</span>
-                <div>
-                  <div className="font-semibold text-[11px]">Sales Counter</div>
-                  <div className="text-[9.5px] text-muted-foreground">POS Billing Only</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectDemoRole("tech@mobilestore.in", "tech123")}
-                className="flex items-center gap-1.5 p-2 rounded-lg border border-border hover:border-primary/40 hover:bg-primary/5 text-left transition-all"
-              >
-                <span>🔧</span>
-                <div>
-                  <div className="font-semibold text-[11px]">Technician</div>
-                  <div className="text-[9.5px] text-muted-foreground">Repair Job Cards</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => selectDemoRole("accounts@mobilestore.in", "acc123")}
-                className="flex items-center gap-1.5 p-2 rounded-lg border border-border hover:border-primary/40 hover:bg-primary/5 text-left transition-all"
-              >
-                <span>📊</span>
-                <div>
-                  <div className="font-semibold text-[11px]">Accountant</div>
-                  <div className="text-[9.5px] text-muted-foreground">Ledgers & Cashbook</div>
-                </div>
-              </button>
-            </div>
-          </div>
+            </>
+          )}
         </Card>
 
-        {/* Direct Back to POS link */}
-        <div className="text-center text-xs text-muted-foreground">
-          <button
-            type="button"
-            onClick={() => navigate({ to: "/pos" })}
-            className="hover:text-primary transition-colors underline underline-offset-4"
-          >
-            ← Skip directly to POS Counter
-          </button>
-        </div>
       </div>
     </div>
   );

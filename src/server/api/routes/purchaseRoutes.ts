@@ -40,7 +40,7 @@ export async function purchaseRoutes({ request, pathname, method, db }: RouteCon
   // Purchase Attachments
   const purchaseAttachmentsMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/attachments$/);
   if (purchaseAttachmentsMatch) {
-    const purchaseId = purchaseAttachmentsMatch[1];
+    const purchaseId = purchaseAttachmentsMatch[1]!;
     if (method === "GET") {
       return jsonResponse(getPurchaseAttachments(db, purchaseId));
     }
@@ -62,7 +62,7 @@ export async function purchaseRoutes({ request, pathname, method, db }: RouteCon
 
   const attachmentDeleteMatch = pathname.match(/^\/api\/purchases\/attachments\/([^/]+)$/);
   if (attachmentDeleteMatch && method === "DELETE") {
-    const id = attachmentDeleteMatch[1];
+    const id = attachmentDeleteMatch[1]!;
     deletePurchaseAttachment(db, id);
     return jsonResponse({ success: true, id });
   }
@@ -70,7 +70,7 @@ export async function purchaseRoutes({ request, pathname, method, db }: RouteCon
   // Purchase Payments
   const purchasePaymentsMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/payments$/);
   if (purchasePaymentsMatch) {
-    const purchaseId = purchasePaymentsMatch[1];
+    const purchaseId = purchasePaymentsMatch[1]!;
     if (method === "GET") {
       return jsonResponse(getPurchasePayments(db, purchaseId));
     }
@@ -93,7 +93,7 @@ export async function purchaseRoutes({ request, pathname, method, db }: RouteCon
 
   const purchasePaymentDeleteMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/payments\/([^/]+)$/);
   if (purchasePaymentDeleteMatch && method === "DELETE") {
-    const paymentId = purchasePaymentDeleteMatch[2];
+    const paymentId = purchasePaymentDeleteMatch[2]!;
     const result = deletePurchasePayment(db, paymentId);
     return jsonResponse(result);
   }
@@ -101,7 +101,7 @@ export async function purchaseRoutes({ request, pathname, method, db }: RouteCon
   // Single Purchase
   const purchaseMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
   if (purchaseMatch && method === "GET") {
-    const id = purchaseMatch[1];
+    const id = purchaseMatch[1]!;
     const purchase = getPurchaseById(db, id);
     if (!purchase) return errorResponse("Purchase not found", 404, "NOT_FOUND");
     return jsonResponse(purchase);

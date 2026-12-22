@@ -361,6 +361,7 @@ export interface Unit {
   imei2?: string;
   serial?: string;
   purchasePrice: number;
+  originalPurchaseRate?: number;
   sellingPrice?: number;
   status: UnitStatus;
   purchaseId?: string;
@@ -961,6 +962,7 @@ export interface Purchase {
   branchId?: string;
   invoiceNo: string;
   purchaseType?: "GST" | "NON_GST";
+  rateMode?: "INCLUSIVE" | "EXCLUSIVE";
   date: string;
   supplierId: string;
   dealerId?: string;

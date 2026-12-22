@@ -306,6 +306,51 @@ export function addUnits(
   productId: string,
   rows: Array<Omit<Unit, "id" | "productId" | "status">>
 ): Unit[] {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("At least one inventory unit is required");
+  }
+
+  const product = db.prepare(
+    "SELECT id FROM products WHERE id = ?"
+  ).get(productId);
+
+  if (!product) {
+    throw new Error("Product not found");
+  }
+
+  const seenImeis = new Set<string>();
+  const duplicateCheck = db.prepare(
+    "SELECT id FROM units WHERE imei1 = ? OR imei2 = ? OR serial = ? LIMIT 1"
+  );
+
+  for (const row of rows) {
+    if (!row || typeof row !== "object") {
+      throw new Error("Invalid inventory unit data");
+    }
+
+    const price = Number(row.purchasePrice);
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error("Purchase price must be a valid non-negative number");
+    }
+
+    const imei = String(row.imei1 || "").trim();
+    if (!imei) continue;
+
+    if (imei.length < 8) {
+      throw new Error("IMEI/Serial must contain at least 8 characters");
+    }
+
+    if (seenImeis.has(imei)) {
+      throw new Error(`Duplicate IMEI '${imei}' in this inward batch`);
+    }
+
+    if (duplicateCheck.get(imei, imei, imei)) {
+      throw new Error(`IMEI '${imei}' already exists in inventory`);
+    }
+
+    seenImeis.add(imei);
+  }
+
   const insertUnitStmt = db.prepare(`
     INSERT INTO units (id, product_id, imei1, imei2, serial, purchase_price, status)
     VALUES (?, ?, ?, ?, ?, ?, 'available')
@@ -319,7 +364,7 @@ export function addUnits(
       insertUnitStmt.run(
         unitId,
         productId,
-        r.imei1.trim(),
+        String(r.imei1 || "").trim(),
         r.imei2?.trim() ?? null,
         r.serial?.trim() ?? null,
         r.purchasePrice
@@ -327,9 +372,9 @@ export function addUnits(
       createdUnits.push({
         id: unitId,
         productId,
-        imei1: r.imei1.trim(),
-        imei2: r.imei2?.trim(),
-        serial: r.serial?.trim(),
+        imei1: String(r.imei1 || "").trim(),
+        ...(r.imei2?.trim() ? { imei2: r.imei2.trim() } : {}),
+        ...(r.serial?.trim() ? { serial: r.serial.trim() } : {}),
         purchasePrice: r.purchasePrice,
         status: "available",
       });

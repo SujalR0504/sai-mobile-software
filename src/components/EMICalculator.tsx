@@ -217,8 +217,8 @@ export function EMICalculator({
       .join("\n") + (calcResult.schedule.length > 4 ? `\n  ... (+${calcResult.schedule.length - 4} more installments)` : "");
 
     const message = generateEMIPlanWhatsAppMessage({
-      shopName: "SHRI SAI MOBILE",
-      shopPhone: "8817740040",
+      shopName: "",
+      shopPhone: "",
       customerName: customerName || "Customer",
       customerPhone: customerMobile,
       productName: productName || "Mobile Device",

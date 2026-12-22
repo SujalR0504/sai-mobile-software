@@ -343,25 +343,24 @@ describe("Commercial Mobile Shop ERP - Purchase, Sales, GST/Non-GST & Ledger Int
     }).toThrow(/already registered/i);
   });
 
-  it("8. Rejection of mismatched IMEI count vs quantity for tracked items", () => {
+  it("8. Rejects more IMEIs than the inward quantity for tracked items", () => {
     expect(() => {
       recordPurchase(db, {
         dealerId: dealerMpId,
-        invoiceNo: "PUR-MISMATCH-QTY",
+        invoiceNo: "PUR-EXCESS-IMEI",
         items: [
           {
             productId: mobileProductId,
             name: "OPPO A5",
-            qty: 2,
+            qty: 1,
             rateExcludingTax: 10000,
           },
         ],
         imeis: {
-          // Only 1 IMEI provided for qty 2
-          [mobileProductId]: ["869910005555555"],
+          [mobileProductId]: ["869910005555555", "869910005555556"],
         },
       });
-    }).toThrow(/requires exactly 2 unique IMEI/i);
+    }).toThrow(/at most 1 IMEI/i);
   });
 
   it("9. Dealer Ledger validation (Credits on Purchase, Debits on Payment)", () => {

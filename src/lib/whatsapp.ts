@@ -46,7 +46,7 @@ export function generateCustomerDueSingleMessage(params: {
   shopName?: string;
   upiId?: string;
 }): string {
-  const shop = params.shopName || "SHRI SAI MOBILE";
+  const shop = params.shopName || "Store";
   return [
     `*${shop}*`,
     "Mobile Phones, Tablets & Accessories | Official Store",
@@ -62,10 +62,10 @@ export function generateCustomerDueSingleMessage(params: {
     `⚠️ *Outstanding Due:* ${inr(params.due)}`,
     "",
     `Please clear the pending balance of *${inr(params.due)}* via UPI / Cash / Net Banking.`,
-    params.upiId ? `📲 *UPI ID:* ${params.upiId}` : "📲 *UPI ID:* 8817740040@paytm",
+    params.upiId ? `📲 *UPI ID:* ${params.upiId}` : "",
     "",
-    "Thank you for choosing Shri Sai Mobile!",
-    "NO NEED TO WORRY",
+    "Thank you for your business!",
+    "",
   ].join("\n");
 }
 
@@ -104,7 +104,7 @@ export function generateCustomerDueConsolidatedMessage(params: {
   shopName?: string;
   upiId?: string;
 }): string {
-  const shop = params.shopName || "SHRI SAI MOBILE";
+  const shop = params.shopName || "Store";
 
   const invLines = params.invoices.map(
     (inv) =>
@@ -124,10 +124,10 @@ export function generateCustomerDueConsolidatedMessage(params: {
     `🔴 *Total Outstanding Balance: ${inr(params.totalDue)}*`,
     "",
     "Please clear the pending balance at your earliest convenience.",
-    params.upiId ? `📲 *UPI ID:* ${params.upiId}` : "📲 *UPI ID:* 8817740040@paytm",
+    params.upiId ? `📲 *UPI ID:* ${params.upiId}` : "",
     "",
     "Thank you for your business!",
-    "NO NEED TO WORRY",
+    "",
   ];
 
   return lines.join("\n");
@@ -150,7 +150,7 @@ export type RepairWhatsAppType = "RECEIVED" | "IN_PROGRESS" | "READY" | "DELIVER
  * Generates contextual repair update message.
  */
 export function generateRepairWhatsAppMessage(params: any): string {
-  const shop = params.shopName || "SHRI SAI MOBILE";
+  const shop = params.shopName || "Store";
   const statusKey = (params.type || params.status || "RECEIVED").toUpperCase();
 
   const jobId = params.jobId || params.repairId || "JOB-001";
@@ -238,8 +238,8 @@ export function generateRepairWhatsAppMessage(params: any): string {
     `📱 *Device Model:* ${device}`,
     `💰 *Total Settled:* ${inr(estimate)}`,
     "",
-    "Thank you for trusting Shri Sai Mobile for your repair needs!",
-    "NO NEED TO WORRY",
+    "Thank you for choosing our repair service!",
+    "",
   ].join("\n");
 }
 
@@ -267,7 +267,7 @@ export function generateEMIPlanWhatsAppMessage(params: {
   firstEmiDate?: string;
   scheduleSummary?: string;
 }): string {
-  const shop = params.shopName || "SHRI SAI MOBILE";
+  const shop = params.shopName || "Store";
   const customer = params.customerName || "Valued Customer";
   const lines = [
     `*📱 ${shop.toUpperCase()} — EMI FINANCING PLAN*`,
@@ -315,7 +315,7 @@ export function generateCreditNoteWhatsAppMessage(params: {
   items?: Array<{ name: string; qty: number; rate: number }>;
   shopName?: string;
 }): string {
-  const shop = params.shopName || "SHRI SAI MOBILE";
+  const shop = params.shopName || "Store";
   const lines = [
     `*${shop}*`,
     "Mobile Phones & Electronics | Official Store",
@@ -355,8 +355,8 @@ export function generateCreditNoteWhatsAppMessage(params: {
   lines.push(`📌 *Status:* ${params.status}`);
   lines.push("");
   lines.push("You can utilize this credit balance towards your future purchases.");
-  lines.push("Thank you for shopping with Shri Sai Mobile!");
-  lines.push("NO NEED TO WORRY");
+  lines.push("Thank you for your business!");
+  lines.push("");
 
   return lines.join("\n");
 }
@@ -378,7 +378,7 @@ export function generateDebitNoteWhatsAppMessage(params: {
   items?: Array<{ name: string; qty: number; rate: number }>;
   shopName?: string;
 }): string {
-  const shop = params.shopName || "SHRI SAI MOBILE";
+  const shop = params.shopName || "Store";
   const lines = [
     `*${shop}*`,
     "Dealer / Supplier Notice",
@@ -418,7 +418,7 @@ export function generateDebitNoteWhatsAppMessage(params: {
   lines.push(`📌 *Status:* ${params.status}`);
   lines.push("");
   lines.push("Please update your ledger records accordingly.");
-  lines.push("Shri Sai Mobile");
+  lines.push("Store");
 
   return lines.join("\n");
 }

@@ -4,7 +4,7 @@ import process from "node:process";
 // Auto-load .env if Node/Bun runtime supports it
 try {
   if (typeof (process as any).loadEnvFile === "function") {
-    (process as any).loadEnvFile();
+    (process as any).loadEnvFile(path.resolve("/var/www/sai-mobile-software/.env"));
   }
 } catch {
   // .env already loaded by Bun or Vite

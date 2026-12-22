@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { seedDB, demoDB } from "./seed";
-import type { DB } from "../../lib/types";
+import type { DB } from "../src/lib/types";
 import { seedMobileProductMaster } from "./mobileProductMaster";
 
 export function initSchema(db: DatabaseSync): void {
@@ -24,6 +24,20 @@ export function initSchema(db: DatabaseSync): void {
       allowed_radius_meters INTEGER NOT NULL DEFAULT 200,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_token
+      ON user_sessions(token_hash);
+
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_user
+      ON user_sessions(user_id);
 
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -223,6 +237,7 @@ export function initSchema(db: DatabaseSync): void {
       imei2 TEXT,
       serial TEXT,
       purchase_price REAL NOT NULL,
+      original_purchase_rate REAL,
       selling_price REAL,
       status TEXT NOT NULL,
       purchase_id TEXT,
@@ -840,38 +855,62 @@ export function runMigrations(db: DatabaseSync): void {
   addColumnIfNotExists(db, "products", "reorder_level", "INTEGER NOT NULL DEFAULT 5");
   addColumnIfNotExists(db, "products", "color", "TEXT");
   addColumnIfNotExists(db, "products", "warranty_months", "INTEGER");
+  addColumnIfNotExists(db, "products", "is_active", "INTEGER NOT NULL DEFAULT 1");
+
+  
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS deletion_otps (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      otp_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      used_at TEXT,
+      last_sent_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_deletion_otps_lookup
+    ON deletion_otps(user_id, action, record_id, created_at);
+  `);
+  addColumnIfNotExists(db, "deletion_otps", "options_json", "TEXT");
+
 
 
   addColumnIfNotExists(db, "units", "business_id", "TEXT");
   addColumnIfNotExists(db, "units", "branch_id", "TEXT");
   addColumnIfNotExists(db, "units", "imei2", "TEXT");
   addColumnIfNotExists(db, "units", "cost_price", "REAL NOT NULL DEFAULT 0");
+  addColumnIfNotExists(db, "units", "original_purchase_rate", "REAL");
   addColumnIfNotExists(db, "units", "selling_price", "REAL");
   addColumnIfNotExists(db, "units", "purchase_id", "TEXT");
 
-  addColumnIfNotExists(db, "settings", "shop_latitude", "REAL DEFAULT 28.5355");
-  addColumnIfNotExists(db, "settings", "shop_longitude", "REAL DEFAULT 77.3910");
+  addColumnIfNotExists(db, "settings", "shop_latitude", "REAL DEFAULT 0");
+  addColumnIfNotExists(db, "settings", "shop_longitude", "REAL DEFAULT 0");
   addColumnIfNotExists(db, "settings", "allowed_radius_meters", "INTEGER DEFAULT 200");
-  addColumnIfNotExists(db, "settings", "logo_url", "TEXT DEFAULT '/shri_sai_logo.png'");
-  addColumnIfNotExists(db, "settings", "brands_banner_url", "TEXT DEFAULT '/brands_banner.png'");
-  addColumnIfNotExists(db, "settings", "location_qr_url", "TEXT DEFAULT '/location_qr.png'");
-  addColumnIfNotExists(db, "settings", "upi_id", "TEXT DEFAULT '8770758326@upi'");
+  addColumnIfNotExists(db, "settings", "logo_url", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "brands_banner_url", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "location_qr_url", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "upi_id", "TEXT DEFAULT ''");
   addColumnIfNotExists(db, "settings", "upi_qr_url", "TEXT");
-  addColumnIfNotExists(db, "settings", "city", "TEXT DEFAULT 'Harda'");
-  addColumnIfNotExists(db, "settings", "state", "TEXT DEFAULT 'Madhya Pradesh'");
-  addColumnIfNotExists(db, "settings", "state_code", "TEXT DEFAULT '23'");
-  addColumnIfNotExists(db, "settings", "pincode", "TEXT DEFAULT '461331'");
-  addColumnIfNotExists(db, "settings", "pan", "TEXT DEFAULT 'ASFPG1385D'");
-  addColumnIfNotExists(db, "settings", "whatsapp", "TEXT DEFAULT '8770758326'");
-  addColumnIfNotExists(db, "settings", "email", "TEXT DEFAULT 'saimobileharda@gmail.com'");
+  addColumnIfNotExists(db, "settings", "city", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "state", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "state_code", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "pincode", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "pan", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "whatsapp", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "email", "TEXT DEFAULT ''");
   addColumnIfNotExists(db, "settings", "website", "TEXT");
-  addColumnIfNotExists(db, "settings", "bank_name", "TEXT DEFAULT 'State Bank of India'");
-  addColumnIfNotExists(db, "settings", "bank_account_no", "TEXT DEFAULT '39810293847'");
-  addColumnIfNotExists(db, "settings", "bank_ifsc", "TEXT DEFAULT 'SBIN0000382'");
-  addColumnIfNotExists(db, "settings", "bank_branch", "TEXT DEFAULT 'Main Branch, Harda'");
+  addColumnIfNotExists(db, "settings", "bank_name", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "bank_account_no", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "bank_ifsc", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "bank_branch", "TEXT DEFAULT ''");
   addColumnIfNotExists(db, "settings", "terms_and_conditions", "TEXT");
-  addColumnIfNotExists(db, "settings", "watermark_enabled", "INTEGER DEFAULT 1");
-  addColumnIfNotExists(db, "settings", "watermark_text", "TEXT DEFAULT 'SHRI SAI MOBILE'");
+  addColumnIfNotExists(db, "settings", "watermark_enabled", "INTEGER DEFAULT 0");
+  addColumnIfNotExists(db, "settings", "watermark_text", "TEXT DEFAULT ''");
   addColumnIfNotExists(db, "settings", "signature_url", "TEXT");
   addColumnIfNotExists(db, "settings", "signature_title", "TEXT DEFAULT 'Authorised Signatory'");
   addColumnIfNotExists(db, "settings", "gst_invoice_prefix", "TEXT DEFAULT 'GST/2026-27/'");
@@ -879,9 +918,9 @@ export function runMigrations(db: DatabaseSync): void {
   addColumnIfNotExists(db, "settings", "purchase_invoice_prefix", "TEXT DEFAULT 'PUR/2026-27/'");
   addColumnIfNotExists(db, "settings", "primary_color", "TEXT DEFAULT '#000000'");
   addColumnIfNotExists(db, "settings", "secondary_color", "TEXT DEFAULT '#f97316'");
-  addColumnIfNotExists(db, "settings", "deals_in", "TEXT DEFAULT 'Mobile Phones & Electronics Items'");
-  addColumnIfNotExists(db, "settings", "business_services", "TEXT DEFAULT 'SALES | SERVICE | ACCESSORIES | EXCHANGE | FINANCE'");
-  addColumnIfNotExists(db, "settings", "footer_text", "TEXT DEFAULT 'MOBILES | ACCESSORIES | SMART DEVICES | YOUR TRUSTED MOBILE PARTNER'");
+  addColumnIfNotExists(db, "settings", "deals_in", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "business_services", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "settings", "footer_text", "TEXT DEFAULT ''");
 
   addColumnIfNotExists(db, "repairs", "business_id", "TEXT");
   addColumnIfNotExists(db, "repairs", "branch_id", "TEXT");
@@ -1189,12 +1228,13 @@ export function runMigrations(db: DatabaseSync): void {
 
   // Dealer (Supplier) Details
   addColumnIfNotExists(db, "suppliers", "city", "TEXT");
-  addColumnIfNotExists(db, "suppliers", "state", "TEXT DEFAULT 'Madhya Pradesh'");
-  addColumnIfNotExists(db, "suppliers", "state_code", "TEXT DEFAULT '23'");
+  addColumnIfNotExists(db, "suppliers", "state", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "suppliers", "state_code", "TEXT DEFAULT ''");
   addColumnIfNotExists(db, "suppliers", "contact_person", "TEXT");
 
   // Purchase Details & Invoice Metadata
   addColumnIfNotExists(db, "purchases", "purchase_type", "TEXT DEFAULT 'GST'");
+  addColumnIfNotExists(db, "purchases", "rate_mode", "TEXT DEFAULT 'EXCLUSIVE'");
   addColumnIfNotExists(db, "purchases", "original_invoice_no", "TEXT");
   addColumnIfNotExists(db, "purchases", "original_invoice_date", "TEXT");
   addColumnIfNotExists(db, "purchases", "reference_no", "TEXT");
@@ -1209,8 +1249,8 @@ export function runMigrations(db: DatabaseSync): void {
   addColumnIfNotExists(db, "purchases", "terms_of_delivery", "TEXT");
   addColumnIfNotExists(db, "purchases", "payment_terms", "TEXT");
   addColumnIfNotExists(db, "purchases", "due_date", "TEXT");
-  addColumnIfNotExists(db, "purchases", "place_of_supply", "TEXT DEFAULT 'Madhya Pradesh'");
-  addColumnIfNotExists(db, "purchases", "state_code", "TEXT DEFAULT '23'");
+  addColumnIfNotExists(db, "purchases", "place_of_supply", "TEXT DEFAULT ''");
+  addColumnIfNotExists(db, "purchases", "state_code", "TEXT DEFAULT ''");
   addColumnIfNotExists(db, "purchases", "received_by", "TEXT");
   addColumnIfNotExists(db, "purchases", "debit_note_ref", "TEXT");
   addColumnIfNotExists(db, "purchases", "credit_note_ref", "TEXT");
@@ -1561,11 +1601,7 @@ export function runMigrations(db: DatabaseSync): void {
   addColumnIfNotExists(db, "debit_notes", "return_id", "TEXT REFERENCES returns(id)");
   addColumnIfNotExists(db, "debit_notes", "updated_at", "TEXT");
 
-  seedCategoriesAndHierarchy(db);
-  seedMobileProductMaster(db);
-  seedReferenceDealers(db);
-  seedPaymentAccounts(db);
-  seedSampleOrders(db);
+  // Client data will be created during first-time business setup.
 }
 
 export function seedPaymentAccounts(db: DatabaseSync): void {
@@ -1975,13 +2011,10 @@ export function seedCategoriesAndHierarchy(db: DatabaseSync): void {
 
 
 export function seedIfEmpty(db: DatabaseSync): void {
-  try {
-    const flag = db.prepare("SELECT value FROM app_flags WHERE key = 'clean_slate'").get() as { value: string } | undefined;
-    if (flag && flag.value === "true") {
-      return;
-    }
-  } catch {
-    // Ignore if table not yet created
+  // Demo fixtures are only permitted in automated tests.
+  // Never recreate demo users, PINs, employees or shop data in production.
+  if (process.env.NODE_ENV !== "test") {
+    return;
   }
 
   const shopCheck = db.prepare("SELECT COUNT(*) as cnt FROM settings").get() as { cnt: number };
@@ -1991,125 +2024,51 @@ export function seedIfEmpty(db: DatabaseSync): void {
   }
 }
 
-export function wipeAllData(db: DatabaseSync): void {
-  db.exec(`
-    PRAGMA foreign_keys = OFF;
-    DELETE FROM note_refunds;
-    DELETE FROM note_allocations;
-    DELETE FROM debit_note_items;
-    DELETE FROM credit_note_items;
-    DELETE FROM credit_notes;
-    DELETE FROM order_status_history;
-    DELETE FROM order_payments;
-    DELETE FROM order_items;
-    DELETE FROM orders;
-    DELETE FROM audit_logs;
-    DELETE FROM cashbook;
-    DELETE FROM supplier_ledger;
-    DELETE FROM customer_ledger;
-    DELETE FROM repair_parts;
-    DELETE FROM repairs;
-    DELETE FROM stock_movements;
-    DELETE FROM payroll;
-    DELETE FROM attendance;
-    DELETE FROM employees;
-    DELETE FROM employee_permissions;
-    DELETE FROM return_items;
-    DELETE FROM returns;
-    DELETE FROM debit_notes;
-    DELETE FROM purchase_attachments;
-    DELETE FROM emi_payments;
-    DELETE FROM emi_schedules;
-    DELETE FROM emi_accounts;
-    DELETE FROM emi_receipts;
-    DELETE FROM finance_companies;
-    INSERT OR REPLACE INTO finance_companies (id, business_id, company_name, contact_person, mobile, settlement_days, processing_fee, active, created_at)
-    VALUES
-      ('fc_bajaj', 'biz_default', 'Bajaj Finserv', 'Rajesh Khanna', '9811001122', 5, 250, 1, datetime('now')),
-      ('fc_hdb', 'biz_default', 'HDB Financial Services', 'Amitabh Sen', '9822002233', 7, 300, 1, datetime('now')),
-      ('fc_tvs', 'biz_default', 'TVS Credit', 'Sundaram Iyer', '9833003344', 7, 200, 1, datetime('now')),
-      ('fc_idfc', 'biz_default', 'IDFC First Bank', 'Priya Sharma', '9844004455', 3, 150, 1, datetime('now')),
-      ('fc_dmi', 'biz_default', 'DMI Finance', 'Rohit Malhotra', '9855005566', 7, 250, 1, datetime('now'));
-    DELETE FROM emi_receivables;
-    DELETE FROM sale_payments;
-    DELETE FROM sale_items;
-    DELETE FROM sales;
-    DELETE FROM purchase_items;
-    DELETE FROM purchases;
-    DELETE FROM expenses;
-    DELETE FROM payments;
-    DELETE FROM units;
-    DELETE FROM product_variants;
-    DELETE FROM products;
-    DELETE FROM customers WHERE id != 'c0';
-    UPDATE customers SET name = 'Cash / Walk-in Customer', phone = '9999999999', mobile = '9999999999', address = NULL WHERE id = 'c0';
-    DELETE FROM suppliers;
-    DELETE FROM payment_account_transactions;
-    DELETE FROM payment_accounts WHERE id = 'acc_cash_test';
-    UPDATE payment_accounts SET opening_balance = 0, current_balance = 0;
-    UPDATE settings SET opening_cash = 0;
-    CREATE TABLE IF NOT EXISTS app_flags (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-    INSERT OR REPLACE INTO app_flags (key, value) VALUES ('clean_slate', 'true');
-    PRAGMA foreign_keys = ON;
-  `);
+/**
+ * Removes all operational and demo data without recreating sample records.
+ * The clean_slate flag prevents seedIfEmpty and reference seeders from
+ * repopulating demo data after a restart.
+ */
+export function resetDatabase(db: DatabaseSync): void {
+  db.exec("PRAGMA foreign_keys = OFF;");
+  db.exec("BEGIN IMMEDIATE;");
+
+  try {
+    const tables = db.prepare(`
+      SELECT name
+      FROM sqlite_master
+      WHERE type = 'table'
+        AND name NOT LIKE 'sqlite_%'
+      ORDER BY name
+    `).all() as Array<{ name: string }>;
+
+    for (const { name } of tables) {
+      if (name === "app_flags") continue;
+
+      // Table names originate from sqlite_master, not user input.
+      db.exec(`DELETE FROM "${name.replace(/"/g, '""')}"`);
+    }
+
+    db.exec(`
+      DELETE FROM app_flags;
+      INSERT INTO app_flags (key, value)
+      VALUES ('clean_slate', 'true');
+    `);
+
+    db.exec("COMMIT;");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK;");
+    } catch {}
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
 }
 
-export function resetDatabase(db: DatabaseSync): void {
-  try {
-    db.prepare("DELETE FROM app_flags WHERE key = 'clean_slate'").run();
-  } catch {
-    // ignore
-  }
-  db.exec(`
-    PRAGMA foreign_keys = OFF;
-    DELETE FROM order_status_history;
-    DELETE FROM order_payments;
-    DELETE FROM order_items;
-    DELETE FROM orders;
-    DELETE FROM audit_logs;
-    DELETE FROM cashbook;
-    DELETE FROM supplier_ledger;
-    DELETE FROM customer_ledger;
-    DELETE FROM repair_parts;
-    DELETE FROM stock_movements;
-    DELETE FROM payroll;
-    DELETE FROM attendance;
-    DELETE FROM employees;
-    DELETE FROM return_items;
-    DELETE FROM returns;
-    DELETE FROM emi_receipts;
-    DELETE FROM emi_receivables;
-    DELETE FROM finance_companies;
-    DELETE FROM sale_payments;
-    DELETE FROM sale_items;
-    DELETE FROM sales;
-    DELETE FROM purchase_items;
-    DELETE FROM purchases;
-    DELETE FROM repairs;
-    DELETE FROM expenses;
-    DELETE FROM payments;
-    DELETE FROM units;
-    DELETE FROM products;
-    DELETE FROM models;
-    DELETE FROM brands;
-    DELETE FROM subcategories;
-    DELETE FROM categories;
-    DELETE FROM customers;
-    DELETE FROM suppliers;
-    DELETE FROM settings;
-    DELETE FROM employee_permissions;
-    DELETE FROM permissions;
-    DELETE FROM roles;
-    DELETE FROM users;
-    DELETE FROM branches;
-    DELETE FROM businesses;
-    PRAGMA foreign_keys = ON;
-  `);
-  const initial = demoDB();
-  populateDatabase(db, initial);
+/** Both reset actions now perform the same genuine clean-slate operation. */
+export function wipeAllData(db: DatabaseSync): void {
+  resetDatabase(db);
 }
 
 export function populateDatabase(db: DatabaseSync, data: DB): void {
@@ -2173,7 +2132,7 @@ export function populateDatabase(db: DatabaseSync, data: DB): void {
     data.settings.logoUrl || "/shri_sai_logo.png",
     data.settings.brandsBannerUrl || "/brands_banner.png",
     data.settings.locationQrUrl || "/location_qr.png",
-    data.settings.upiId || "8770758326@upi",
+    data.settings.upiId || "",
     data.settings.city || "Harda",
     data.settings.state || "Madhya Pradesh",
     data.settings.stateCode || "23",
