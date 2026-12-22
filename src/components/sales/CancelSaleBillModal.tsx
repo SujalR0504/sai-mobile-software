@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Modal, Button, Input } from "@/components/ui";
 import { inr } from "@/lib/format";
 import type { Sale } from "@/lib/types";
-import { salesApi } from "@/services/api/salesApi";
+import { adminDeletionApi } from "@/services/api/adminDeletionApi";
 
 export interface CancelSaleBillModalProps {
   open: boolean;
@@ -22,12 +22,21 @@ export const CancelSaleBillModal: React.FC<CancelSaleBillModalProps> = ({
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [otp, setOtp] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
 
   if (!open || !sale) return null;
 
   const handleConfirm = async () => {
-    if (!reason.trim()) {
-      setErrorMessage("Please enter a mandatory reason for cancelling this bill.");
+    const cleanReason = reason.trim();
+
+    if (cleanReason.length < 5 || cleanReason.length > 500) {
+      setErrorMessage("Reason must be between 5 and 500 characters.");
+      return;
+    }
+
+    if (otpSent && !/^\d{6}$/.test(otp.trim())) {
+      setErrorMessage("Enter the valid 6-digit OTP.");
       return;
     }
 
@@ -35,29 +44,32 @@ export const CancelSaleBillModal: React.FC<CancelSaleBillModalProps> = ({
     setErrorMessage(null);
 
     try {
-      let currentUser: any = null;
-      try {
-        const raw = localStorage.getItem("erp_user");
-        if (raw) currentUser = JSON.parse(raw);
-      } catch {}
+      if (!otpSent) {
+        await adminDeletionApi.requestOtp(
+          "CANCEL_SALE",
+          sale.id,
+          cleanReason
+        );
 
-      const userName = currentUser?.name || currentUser?.username || "Admin";
-      const employeeId = currentUser?.employeeId || currentUser?.id;
-      const role = currentUser?.role?.toUpperCase() || "ADMIN";
+        setOtpSent(true);
+      } else {
+        await adminDeletionApi.confirm(
+          "CANCEL_SALE",
+          sale.id,
+          cleanReason,
+          otp.trim()
+        );
 
-      const res = await salesApi.cancelSale(sale.id, reason.trim(), userName, employeeId, role);
-
-      if (res && res.success) {
         setReason("");
+        setOtp("");
+        setOtpSent(false);
         onClose();
         if (onSuccess) onSuccess();
-      } else {
-        setErrorMessage(res?.message || "Failed to cancel bill.");
+        window.location.reload();
       }
     } catch (err: any) {
-      console.error("Cancel sale error:", err);
-      const msg = err?.message || err?.error || "Error cancelling sale bill.";
-      setErrorMessage(msg);
+      console.error("Sale cancellation error:", err);
+      setErrorMessage(err?.message || "Error cancelling sale bill.");
     } finally {
       setLoading(false);
     }
@@ -69,6 +81,8 @@ export const CancelSaleBillModal: React.FC<CancelSaleBillModalProps> = ({
       onClose={() => {
         if (!loading) {
           setReason("");
+          setOtp("");
+          setOtpSent(false);
           setErrorMessage(null);
           onClose();
         }
@@ -124,10 +138,33 @@ export const CancelSaleBillModal: React.FC<CancelSaleBillModalProps> = ({
             }}
             placeholder="e.g. Customer returned items, wrong billing entered..."
             className="w-full text-xs"
-            disabled={loading}
+            disabled={loading || otpSent}
             autoFocus
+            maxLength={500}
           />
         </div>
+
+        {otpSent && (
+          <div className="space-y-1.5 rounded-lg border border-primary/30 bg-primary/5 p-3">
+            <p className="text-[11.5px] font-semibold text-foreground">
+              OTP sent to the configured administrator email.
+            </p>
+            <label className="font-bold text-foreground text-[12px] block">
+              Enter 6-digit OTP
+            </label>
+            <Input
+              value={otp}
+              onChange={(e) => {
+                setOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                setErrorMessage(null);
+              }}
+              placeholder="000000"
+              inputMode="numeric"
+              maxLength={6}
+              disabled={loading}
+            />
+          </div>
+        )}
 
         {/* Error message */}
         {errorMessage && (
@@ -143,6 +180,8 @@ export const CancelSaleBillModal: React.FC<CancelSaleBillModalProps> = ({
             variant="ghost"
             onClick={() => {
               setReason("");
+              setOtp("");
+              setOtpSent(false);
               setErrorMessage(null);
               onClose();
             }}
@@ -155,10 +194,14 @@ export const CancelSaleBillModal: React.FC<CancelSaleBillModalProps> = ({
             type="button"
             variant="destructive"
             onClick={handleConfirm}
-            disabled={loading || !reason.trim()}
+            disabled={loading || reason.trim().length < 5 || (otpSent && otp.length !== 6)}
             className="text-xs font-bold gap-1.5 shadow-sm"
           >
-            {loading ? "Cancelling Bill..." : "Confirm Delete / Cancel Bill"}
+            {loading
+              ? "Please wait..."
+              : otpSent
+                ? "Verify OTP & Cancel Bill"
+                : "Request OTP"}
           </Button>
         </div>
       </div>

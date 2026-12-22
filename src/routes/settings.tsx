@@ -114,14 +114,12 @@ function SettingsPage() {
     const defaultTerms = [
       "Goods once sold will not be taken back or exchanged.",
       "Manufacturer warranty will be applicable as per company policy.",
-      "Subject to Harda (M.P.) Jurisdiction only.",
       "Please verify your GST details & items before leaving.",
       "No cash refund. Exchange as per company policy.",
       "Finance/EMI is subject to company's terms & conditions.",
       "Late payment charges @ 2% per month on outstanding.",
       "Cheque bounce charges ₹500/- per cheque.",
-      "All disputes subject to Harda (M.P.) jurisdiction only.",
-      "Thank you for shopping with SHRI SAI MOBILE.",
+      "Thank you for your business.",
     ];
     const updatedForm = { ...form, termsAndConditions: defaultTerms };
     setForm(updatedForm);
@@ -998,7 +996,7 @@ function SettingsPage() {
 
               <div className="flex justify-between items-center pt-2">
                 <Button variant="outline" size="sm" onClick={handleResetDefaultTerms} className="text-xs">
-                  Restore Default SHRI SAI MOBILE Terms
+                  Restore Default Terms
                 </Button>
                 <div className="text-xs text-slate-400">
                   Changes save automatically to the database.
@@ -1198,19 +1196,19 @@ function SettingsPage() {
               <div className="p-3.5 rounded-lg border border-border bg-foreground/2 space-y-2.5">
                 <div className="font-semibold text-xs text-foreground flex items-center gap-1.5">
                   <span>🔄</span>
-                  <span>Restore Demo Sample Data</span>
+                  <span>Reset ERP to Clean State</span>
                 </div>
                 <p className="text-[12px] text-muted-foreground">
-                  Reset the database back to standard sample mock data (smartphones, sample customers, mock sales & purchase bills).
+                  Erase all existing records and return the ERP to a clean state. No demo products, customers, sales, or sample accounts will be recreated.
                 </p>
                 {resetConfirm ? (
                   <div className="p-3 rounded-md bg-destructive/10 border border-destructive/20 space-y-2">
                     <div className="text-[12.5px] font-semibold text-destructive">
-                      This will replace current data with default mock demo records.
+                      This permanently deletes all shop data, settings, users, and PIN configuration. The next step will be owner account setup.
                     </div>
                     <div className="flex gap-2">
                       <Button size="sm" variant="danger" onClick={handleReset}>
-                        Yes, Restore Demo Data
+                        Yes, Reset ERP
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => setResetConfirm(false)}>
                         Cancel
@@ -1219,7 +1217,7 @@ function SettingsPage() {
                   </div>
                 ) : (
                   <Button variant="outline" size="sm" onClick={() => setResetConfirm(true)}>
-                    Restore Demo Sample Data
+                    Reset ERP to Clean State
                   </Button>
                 )}
               </div>

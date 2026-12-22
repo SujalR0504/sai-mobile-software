@@ -159,7 +159,7 @@ export const InvoiceDocument: React.FC<InvoiceDocumentProps> = ({
   else if (type === "DEBIT_NOTE") title = "DEBIT NOTE";
 
   const showWatermark = watermarkEnabled ?? (settings.watermarkEnabled !== false);
-  const watermarkText = settings.watermarkText || "SHRI SAI MOBILE";
+  const watermarkText = settings.watermarkText || "";
 
   // Amount in words
   const words = totals.amountInWords || numberToIndianWords(totals.grandTotal);
@@ -172,29 +172,29 @@ export const InvoiceDocument: React.FC<InvoiceDocumentProps> = ({
   const totalQty = totals.totalQty ?? items.reduce((sum, item) => sum + (item.qty || 1), 0);
 
   // Shop Details
-  const shopName = settings.shopName || "SHRI SAI MOBILE";
-  const shopTagline = settings.tagline || "NO NEED TO WORRY";
-  const shopAddress = settings.address || "In Front of Court, Near Prashant Restaurant, HARDA (M.P.) 461331";
-  const shopPhone = settings.phone || "8770758326";
-  const shopEmail = settings.email || "saimobileharda@gmail.com";
-  const shopGstin = settings.gstin || "23ASFPG1385D1Z7";
-  const shopState = settings.state || "Madhya Pradesh";
-  const shopStateCode = settings.stateCode || "23";
-  const shopDealsIn = settings.dealsIn || "Mobile Phones & Electronics Items";
-  const shopServices = settings.businessServices || "SALES | SERVICE | ACCESSORIES | EXCHANGE | FINANCE";
-  const shopFooter = settings.footerText || "MOBILES | ACCESSORIES | SMART DEVICES | YOUR TRUSTED MOBILE PARTNER";
+  const shopName = settings.shopName || "";
+  const shopTagline = settings.tagline || "";
+  const shopAddress = settings.address || "";
+  const shopPhone = settings.phone || "";
+  const shopEmail = settings.email || "";
+  const shopGstin = settings.gstin || "";
+  const shopState = settings.state || "";
+  const shopStateCode = settings.stateCode || "";
+  const shopDealsIn = settings.dealsIn || "";
+  const shopServices = settings.businessServices || "";
+  const shopFooter = settings.footerText || "";
 
   const defaultTerms = [
     "Goods once sold will not be taken back or exchanged.",
     "Manufacturer warranty will be applicable as per company policy.",
-    "Subject to Harda (M.P.) Jurisdiction only.",
+
     "Please verify your GST details & items before leaving.",
     "No cash refund. Exchange as per company policy.",
     "Finance/EMI is subject to company's terms & conditions.",
     "Late payment charges @ 2% per month on outstanding.",
     "Cheque bounce charges ₹500/- per cheque.",
-    "All disputes subject to Harda (M.P.) jurisdiction only.",
-    "Thank you for shopping with SHRI SAI MOBILE.",
+
+
   ];
 
   const termsList = (settings.termsAndConditions && settings.termsAndConditions.length > 0)
@@ -214,7 +214,7 @@ export const InvoiceDocument: React.FC<InvoiceDocumentProps> = ({
           {/* Logo & Tagline */}
           <div className="flex items-center gap-3">
             <img
-              src={settings.logoUrl || "/shri_sai_logo.png"}
+              src={settings.logoUrl || ""}
               alt={shopName}
               className="h-16 md:h-20 w-auto object-contain shrink-0"
               onError={(e) => {
@@ -243,7 +243,7 @@ export const InvoiceDocument: React.FC<InvoiceDocumentProps> = ({
               Deals In : <span className="text-white font-medium">{shopDealsIn}</span>
             </div>
             <img
-              src={settings.brandsBannerUrl || "/brands_banner.png"}
+              src={settings.brandsBannerUrl || ""}
               alt="Supported Brands"
               className="h-9 md:h-11 w-auto object-contain bg-white/95 rounded px-1.5 py-0.5"
               onError={(e) => {
@@ -281,7 +281,7 @@ export const InvoiceDocument: React.FC<InvoiceDocumentProps> = ({
           {/* QR Code */}
           <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
             <img
-              src={settings.locationQrUrl || "/location_qr.png"}
+              src={settings.locationQrUrl || ""}
               alt="Scan QR"
               className="w-11 h-11 bg-white p-0.5 rounded border border-slate-700 object-contain"
               onError={(e) => {
@@ -680,7 +680,7 @@ export const InvoiceDocument: React.FC<InvoiceDocumentProps> = ({
             <div className="font-bold text-slate-700 uppercase text-[8px] tracking-wider">Bank Payment Details:</div>
             <div>Bank: <span className="font-semibold text-slate-800">{settings.bankName || "State Bank of India"}</span></div>
             <div>A/C No: <span className="font-mono font-semibold text-slate-800">{settings.bankAccountNo || "39810293847"}</span></div>
-            <div>IFSC: <span className="font-mono font-semibold text-slate-800">{settings.bankIfsc || "SBIN0000382"}</span> • Branch: {settings.bankBranch || "Harda"}</div>
+            <div>IFSC: <span className="font-mono font-semibold text-slate-800">{settings.bankIfsc || ""}</span> • Branch: {settings.bankBranch || ""}</div>
           </div>
         </div>
 

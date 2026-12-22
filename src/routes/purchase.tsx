@@ -30,6 +30,7 @@ import {
 import { InvoiceModal } from "@/components/invoice/InvoiceModal";
 import { purchaseToInvoiceProps, debitNoteToInvoiceProps } from "@/components/invoice/invoiceAdapters";
 import { FastPurchaseEntry } from "@/components/purchase/FastPurchaseEntry";
+import { PurchaseDeleteModal } from "@/components/purchase/PurchaseDeleteModal";
 
 export const Route = createFileRoute("/purchase")({
   head: () => ({
@@ -40,9 +41,24 @@ export const Route = createFileRoute("/purchase")({
 
 export function PurchasePage() {
   const { db, recordPurchase, addSupplier, refreshFromBackend } = useStore();
+  const [purchaseToEdit, setPurchaseToEdit] = useState<Purchase | null>(null);
+
+  const currentUser = (() => {
+    try {
+      return typeof window !== "undefined"
+        ? JSON.parse(localStorage.getItem("erp_user") || "null")
+        : null;
+    } catch {
+      return null;
+    }
+  })();
+  const canEditPurchase = ["ADMIN", "OWNER"].includes(
+    String(currentUser?.role || "").toUpperCase()
+  );
   const [activeTab, setActiveTab] = useState<"BILLS" | "NEW_PURCHASE" | "DEBIT_NOTES">("NEW_PURCHASE");
   const [query, setQuery] = useState("");
   const [selectedBill, setSelectedBill] = useState<Purchase | null>(null);
+  const [purchaseToDelete, setPurchaseToDelete] = useState<Purchase | null>(null);
   const [selectedPurchaseInvoice, setSelectedPurchaseInvoice] = useState<Purchase | null>(null);
   const [selectedDebitNoteInvoice, setSelectedDebitNoteInvoice] = useState<DebitNote | null>(null);
 
@@ -279,9 +295,17 @@ export function PurchasePage() {
       {/* TAB 1: NEW PURCHASE - FAST 3-STEP DEALER BILL */}
       {activeTab === "NEW_PURCHASE" && (
         <FastPurchaseEntry
+          editingPurchase={purchaseToEdit}
+          onCancelEdit={() => {
+            setPurchaseToEdit(null);
+            setActiveTab("BILLS");
+          }}
           onSavedPurchase={(created) => {
+            const wasEditing = Boolean(purchaseToEdit);
+            setPurchaseToEdit(null);
             setSelectedPurchaseInvoice(created);
             refreshFromBackend();
+            if (wasEditing) setActiveTab("BILLS");
           }}
           onViewInvoice={(p) => setSelectedPurchaseInvoice(p)}
           onOpenAddPayment={(p) => openAddPaymentModal(p)}
@@ -394,12 +418,35 @@ export function PurchasePage() {
                             + Pay
                           </Button>
                         )}
+                        {canEditPurchase && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-blue-700"
+                            onClick={() => {
+                              setPurchaseToEdit(p);
+                              setActiveTab("NEW_PURCHASE");
+                            }}
+                            title="Edit purchase bill"
+                          >
+                            Edit
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => setSelectedBill(p)}
                         >
                           View Bill
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive hover:bg-destructive/10 font-medium"
+                          onClick={() => setPurchaseToDelete(p)}
+                          title="Delete purchase bill with administrator OTP"
+                        >
+                          Delete
                         </Button>
                         <Button
                           size="sm"
@@ -915,6 +962,14 @@ export function PurchasePage() {
 
 
       {/* UNIVERSAL INVOICE MODALS FOR REAL PURCHASE & DEBIT NOTE DATA */}
+      <PurchaseDeleteModal
+        open={Boolean(purchaseToDelete)}
+        purchase={purchaseToDelete}
+        supplierName={dealerMap.get(purchaseToDelete?.supplierId || purchaseToDelete?.dealerId || "")?.name}
+        onClose={() => setPurchaseToDelete(null)}
+        onSuccess={async () => { setPurchaseToDelete(null); await refreshFromBackend(); }}
+      />
+
       {selectedPurchaseInvoice && (
         <InvoiceModal
           open={Boolean(selectedPurchaseInvoice)}

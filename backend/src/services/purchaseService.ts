@@ -20,6 +20,7 @@ export interface PurchaseAttachmentInput {
 
 export interface CreatePurchaseInput {
   purchaseType?: "GST" | "NON_GST";
+  rateMode?: "INCLUSIVE" | "EXCLUSIVE";
   supplierId?: string;
   dealerId?: string;
   invoiceNo?: string;
@@ -46,6 +47,7 @@ export interface CreatePurchaseInput {
   otherReferences?: string;
   items: LineItem[];
   imeis?: Record<string, string[]>;
+  imeiDetails?: Record<string, Array<{ imei: string; purchaseRate: number; originalPurchaseRate?: number }>>;
   discount?: number;
   otherCharges?: number;
   tdsApplicable?: boolean;
@@ -89,6 +91,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
   }
 
   const purchaseType = input.purchaseType || "GST";
+  const rateMode = input.rateMode === "INCLUSIVE" ? "INCLUSIVE" : "EXCLUSIVE";
   const stateCode = input.stateCode || dealer.state_code || (dealer.gstin ? dealer.gstin.substring(0, 2) : "23");
   const isIntrastate = stateCode === "23";
 
@@ -133,6 +136,9 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     }
   }
 
+  // Normalize per-IMEI purchase rates supplied by the purchase entry UI.
+  const imeiDetailsByProduct = input.imeiDetails || {};
+
   // Process 18-column line items
   const processedItems: LineItem[] = input.items.map((rawItem) => {
     const prod = db.prepare("SELECT id, name, tracked, purchase_price, selling_price, gst, hsn FROM products WHERE id = ?").get(rawItem.productId) as any;
@@ -143,15 +149,46 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     const qty = Math.max(1, rawItem.qty || 1);
     const itemImeis = imeisByProduct[rawItem.productId] || [];
 
-    if (prod.tracked && itemImeis.length !== qty) {
+    if (prod.tracked && itemImeis.length > qty) {
       throw new Error(
-        `Serialized product '${prod.name}' requires exactly ${qty} unique IMEI(s), but received ${itemImeis.length}.`
+        `Serialized product '${prod.name}' allows at most ${qty} IMEI(s), but received ${itemImeis.length}.`
       );
     }
 
     const hsnSac = rawItem.hsnSac || prod.hsn || "85171300";
     const unit = rawItem.unit || "pcs";
     const gstRate = purchaseType === "NON_GST" ? 0 : (rawItem.gstRate !== undefined ? rawItem.gstRate : prod.gst || 18);
+
+    const suppliedImeiDetails = imeiDetailsByProduct[rawItem.productId] || [];
+    const imeiRateMap = new Map<string, number>();
+
+    for (const detail of suppliedImeiDetails) {
+      const imei = String(detail.imei || "").trim();
+      const purchaseRate = Number(detail.purchaseRate);
+      const originalRate = detail.originalPurchaseRate === undefined
+        ? purchaseRate
+        : Number(detail.originalPurchaseRate);
+
+      if (!imei || !Number.isFinite(purchaseRate) || purchaseRate < 0 ||
+          !Number.isFinite(originalRate) || originalRate < 0) {
+        throw new Error(`Invalid per-IMEI purchase rate for product '${prod.name}'.`);
+      }
+
+      if (imeiRateMap.has(imei)) {
+        throw new Error(`Duplicate per-IMEI rate entry for '${imei}'.`);
+      }
+
+      imeiRateMap.set(imei, Math.round(purchaseRate * 100) / 100);
+    }
+
+    if (prod.tracked && suppliedImeiDetails.length > 0) {
+      if (
+        suppliedImeiDetails.length !== itemImeis.length ||
+        suppliedImeiDetails.some((detail) => !itemImeis.includes(String(detail.imei || "").trim()))
+      ) {
+        throw new Error(`Per-IMEI rates do not match the IMEI list for '${prod.name}'.`);
+      }
+    }
 
     const hasExplicitRateExcl = rawItem.rateExcludingTax !== undefined;
     let rateExcludingTax = rawItem.rateExcludingTax;
@@ -228,6 +265,43 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       }
     }
 
+    if (prod.tracked && suppliedImeiDetails.length > 0) {
+      // Frontend sends the final per-unit taxable cost (GST excluded),
+      // with any line discount already allocated across the IMEIs.
+      taxableAmount = Math.round(
+        suppliedImeiDetails.reduce(
+          (sum, detail) => sum + (imeiRateMap.get(String(detail.imei).trim()) || 0),
+          0
+        ) * 100
+      ) / 100;
+
+      rateExcludingTax = Math.round((taxableAmount / qty) * 100) / 100;
+      rateIncludingTax = Math.round(rateExcludingTax * (1 + gstRate / 100) * 100) / 100;
+
+      if (purchaseType === "GST" && gstRate > 0) {
+        if (isIntrastate) {
+          cgstPct = gstRate / 2;
+          sgstPct = gstRate / 2;
+          cgstAmount = Math.round(taxableAmount * cgstPct) / 100;
+          sgstAmount = Math.round(taxableAmount * sgstPct) / 100;
+        } else {
+          igstPct = gstRate;
+          igstAmount = Math.round(taxableAmount * gstRate) / 100;
+        }
+      } else {
+        cgstPct = 0;
+        sgstPct = 0;
+        igstPct = 0;
+        cgstAmount = 0;
+        sgstAmount = 0;
+        igstAmount = 0;
+      }
+
+      totalAmount = Math.round(
+        (taxableAmount + cgstAmount + sgstAmount + igstAmount) * 100
+      ) / 100;
+    }
+
     return {
       productId: rawItem.productId,
       name: prod.name,
@@ -251,7 +325,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       igstAmount,
       totalAmount,
       imeis: itemImeis,
-      imei: itemImeis[0],
+      ...(itemImeis[0] ? { imei: itemImeis[0] } : {}),
     };
   });
 
@@ -292,7 +366,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
   try {
     const insertPurchaseStmt = db.prepare(`
       INSERT INTO purchases (
-        id, business_id, branch_id, invoice_no, purchase_type, date, supplier_id,
+        id, business_id, branch_id, invoice_no, purchase_type, rate_mode, date, supplier_id,
         original_invoice_no, original_invoice_date, reference_no, po_number, eway_bill_no,
         delivery_note_no, delivery_note_date, dispatch_doc_no, dispatch_doc_date,
         dispatched_through, destination, terms_of_delivery, payment_terms, due_date,
@@ -301,7 +375,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
         other_charges, tds_applicable, tds_section, tds_rate, tds_amount,
         round_off, discount, subtotal, tax, total, paid, due_amount, mode, status
       ) VALUES (
-        ?, 'biz_default', 'branch_01', ?, ?, ?, ?,
+        ?, 'biz_default', 'branch_01', ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
@@ -316,6 +390,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       purchaseId,
       invoiceNo,
       purchaseType,
+      rateMode,
       date,
       dealerId,
       input.originalInvoiceNo || null,
@@ -373,8 +448,11 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     `);
 
     const insertUnitStmt = db.prepare(`
-      INSERT INTO units (id, business_id, branch_id, product_id, imei1, purchase_price, selling_price, status, purchase_id)
-      VALUES (?, 'biz_default', 'branch_01', ?, ?, ?, ?, 'available', ?)
+      INSERT INTO units (
+        id, business_id, branch_id, product_id, imei1,
+        purchase_price, cost_price, original_purchase_rate, selling_price, status, purchase_id
+      )
+      VALUES (?, 'biz_default', 'branch_01', ?, ?, ?, ?, ?, ?, 'available', ?)
     `);
 
     const updateProductStmt = db.prepare(`
@@ -418,20 +496,65 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
 
       const prod = db.prepare("SELECT tracked, selling_price FROM products WHERE id = ?").get(item.productId) as any;
       if (prod?.tracked) {
-        updateTrackedPriceStmt.run(item.rateExcludingTax || item.price, item.productId);
-
         const itemImeis = item.imeis || [];
-        itemImeis.forEach((imei) => {
+        const suppliedDetails = imeiDetailsByProduct[item.productId] || [];
+        const suppliedRateMap = new Map(
+          suppliedDetails.map((detail) => [
+            String(detail.imei).trim(),
+            Math.round(Number(detail.purchaseRate) * 100) / 100,
+          ])
+        );
+        const originalRateMap = new Map(
+          suppliedDetails.map((detail) => [
+            String(detail.imei).trim(),
+            Math.round(Number(detail.originalPurchaseRate ?? detail.purchaseRate) * 100) / 100,
+          ])
+        );
+
+        const existingAvailable = db.prepare(`
+          SELECT COALESCE(SUM(CASE
+            WHEN cost_price > 0 THEN cost_price
+            ELSE purchase_price
+          END), 0) AS total_cost, COUNT(*) AS unit_count
+          FROM units
+          WHERE product_id = ? AND status = 'available'
+        `).get(item.productId) as { total_cost: number; unit_count: number };
+
+        const incomingRates = Array.from({ length: item.qty }, (_, index) => {
+          const imei = itemImeis[index] || "";
+          return (imei ? suppliedRateMap.get(imei) : undefined) ??
+            (item.rateExcludingTax || item.price);
+        });
+
+        const incomingTotal = incomingRates.reduce((sum, rate) => sum + rate, 0);
+        const totalUnits = existingAvailable.unit_count + incomingRates.length;
+        const weightedAverage = totalUnits > 0
+          ? Math.round(((existingAvailable.total_cost + incomingTotal) / totalUnits) * 100) / 100
+          : item.rateExcludingTax || item.price;
+
+        updateTrackedPriceStmt.run(weightedAverage, item.productId);
+
+        Array.from({ length: item.qty }, (_, index) => itemImeis[index] || "").forEach((imei, index) => {
+          const unitCost = incomingRates[index]!;
           const unitId = uid("u");
-          insertUnitStmt.run(unitId, item.productId, imei, item.rateExcludingTax || item.price, prod.selling_price, purchaseId);
+          insertUnitStmt.run(
+            unitId,
+            item.productId,
+            imei,
+            unitCost,
+            unitCost,
+            (imei ? originalRateMap.get(imei) : undefined) ?? unitCost,
+            prod.selling_price,
+            purchaseId
+          );
 
           recordStockMovement(db, {
             productId: item.productId,
             unitId,
-            imei,
+            ...(imei ? { imei } : {}),
             movementType: "PURCHASE",
             quantity: 1,
-            costPerUnit: item.rateExcludingTax || item.price,
+            costPerUnit: unitCost,
             referenceId: purchaseId,
             notes: `Inward Purchase Bill ${invoiceNo} (${purchaseType})`,
             createdBy: input.user || "Purchaser",
@@ -943,6 +1066,19 @@ export function deletePurchasePayment(
         description: `Reversal of payment for invoice ${purchase.invoice_no}`,
         createdBy: user || "System",
       });
+    }
+
+    // Reverse Cashbook entry when the deleted payment was made in cash.
+    if (payment.mode === "Cash") {
+      recordCashbookEntry(
+        db,
+        "PURCHASE_PAYMENT_REVERSAL",
+        purchaseId,
+        "Purchases",
+        payment.amount,
+        0,
+        `Reversal of deleted cash payment ${paymentId} for invoice ${purchase.invoice_no}`
+      );
     }
 
     // Audit log

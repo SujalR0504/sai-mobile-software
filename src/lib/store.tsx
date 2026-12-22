@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { seedDB } from "./seed";
+import { emptyDB } from "./seed";
 import { todayISO, uid } from "./format";
 import type {
   Customer,
@@ -66,12 +66,13 @@ interface StoreValue {
   addSupplier: (s: Omit<Supplier, "id">) => Supplier;
   addProduct: (p: Omit<Product, "id">) => Product;
   updateProduct: (id: string, patch: Partial<Product>) => void;
-  deleteProduct: (id: string, force?: boolean) => Promise<void>;
+  deleteProduct: (id: string) => Promise<void>;
   addUnits: (productId: string, rows: Array<Omit<Unit, "id" | "productId" | "status">>) => void;
   setUnitStatus: (unitId: string, status: Unit["status"]) => void;
   recordSale: (input: {
     customerId: string;
     invoiceType?: "GST" | "NON_GST";
+    gstMode?: "EXCLUSIVE" | "INCLUSIVE";
     selectedTemplateId?: "template_modern" | "template_classic" | "template_compact" | string;
     items: LineItem[];
     discount: number;
@@ -117,6 +118,7 @@ interface StoreValue {
     date?: string;
     items: LineItem[];
     imeis?: Record<string, string[]>;
+    imeiDetails?: Record<string, Array<{ imei: string; purchaseRate: number }>>;
     discount?: number;
     paid?: number;
     mode?: Purchase["mode"];
@@ -151,6 +153,7 @@ interface StoreValue {
     allowDuplicate?: boolean;
     attachments?: Array<{ fileName: string; fileType: string; fileSize?: number; fileData: string }>;
   }) => Promise<Purchase>;
+  updatePurchase: (id: string, input: any) => Promise<Purchase>;
   recordSaleReturn: (input: {
     saleId: string;
     items: LineItem[];
@@ -189,27 +192,21 @@ interface StoreValue {
 const StoreContext = createContext<StoreValue | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [db, setDb] = useState<DB>(() => seedDB());
+  const [db, setDb] = useState<DB>(() => emptyDB());
   const [ready, setReady] = useState(false);
 
-  // Fetch authoritative DB from backend API
+  // Backend is authoritative. Never restore stale demo data from localStorage.
   const refreshFromBackend = useCallback(async () => {
     try {
       const data = await settingsApi.getDB();
       if (data) {
         setDb(data);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
         return;
       }
-    } catch {
-      // Offline fallback
-    }
-
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) setDb(JSON.parse(raw) as DB);
-    } catch {
-      /* ignore corrupt storage */
+      setDb(emptyDB());
+    } catch (error) {
+      console.error("Backend database unavailable:", error);
+      setDb(emptyDB());
     }
   }, []);
 
@@ -218,15 +215,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setReady(true);
     });
   }, [refreshFromBackend]);
-
-  useEffect(() => {
-    if (!ready) return;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-    } catch {
-      /* quota */
-    }
-  }, [db, ready]);
 
   const nextNo = useCallback((prefix: string, existing: string[]) => {
     const nums = existing
@@ -326,12 +314,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     productsApi.updateProduct(id, patch).catch(() => {});
   }, []);
 
-  const deleteProduct: StoreValue["deleteProduct"] = useCallback(async (id, force = false) => {
-    await productsApi.deleteProduct(id, force);
+  const deleteProduct: StoreValue["deleteProduct"] = useCallback(async (id) => {
+    // Server-side OTP workflow has already deleted or archived the record.
+    // Remove it from the active client catalog only; preserve units and history.
     setDb((d) => ({
       ...d,
       products: d.products.filter((p) => p.id !== id),
-      units: d.units.filter((u) => u.productId !== id),
     }));
   }, []);
 
@@ -360,11 +348,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const recordSale: StoreValue["recordSale"] = useCallback(
-    ({ customerId, invoiceType, selectedTemplateId, items, discount, payments, quotation, note, customerNote, isEmi, emiCompanyId, emiDownPayment, emiFinancedAmount, financeReferenceNumber, expectedPaymentDate, interestRate, interestType, tenureMonths, firstEmiDate }) => {
+    ({ customerId, invoiceType, gstMode, selectedTemplateId, items, discount, payments, quotation, note, customerNote, isEmi, emiCompanyId, emiDownPayment, emiFinancedAmount, financeReferenceNumber, expectedPaymentDate, interestRate, interestType, tenureMonths, firstEmiDate }) => {
       const invType = invoiceType || "GST";
       const gross = items.reduce((s, i) => s + i.price * i.qty, 0);
-      const total = Math.max(0, gross - discount);
-      const tax = invType === "NON_GST" ? 0 : items.reduce((s, i) => s + (i.price * i.qty * i.gst) / (100 + i.gst), 0);
+      const isExclusive = invType === "GST" && gstMode === "EXCLUSIVE";
+      const tax = invType === "NON_GST"
+        ? 0
+        : Math.round(
+            items.reduce(
+              (s, i) =>
+                s +
+                (isExclusive
+                  ? (i.price * i.qty * i.gst) / 100
+                  : (i.price * i.qty * i.gst) / (100 + i.gst)),
+              0,
+            ) * 100,
+          ) / 100;
+      const total = Math.max(
+        0,
+        Math.round((gross + (isExclusive ? tax : 0) - discount) * 100) / 100,
+      );
       const paid = payments
         .filter((p) => p.mode !== "Credit" && p.mode !== "EMI")
         .reduce((s, p) => s + p.amount, 0);
@@ -380,8 +383,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         customerId,
         items,
         discount,
-        subtotal: Math.round(total - tax),
-        tax: Math.round(tax),
+        subtotal: Math.round((total - tax) * 100) / 100,
+        tax,
         total,
         paid,
         payments,
@@ -485,6 +488,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         .createSale({
           customerId,
           invoiceType: invType,
+          gstMode,
           selectedTemplateId,
           items,
           discount,
@@ -537,6 +541,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       // Refresh DB state from backend to synchronize units, stock movements, and ledger
       await refreshFromBackend();
       return savedPurchase;
+    },
+    [refreshFromBackend],
+  );
+
+  const updatePurchase: StoreValue["updatePurchase"] = useCallback(
+    async (id, input) => {
+      const updatedPurchase = await purchasesApi.updatePurchase(id, input);
+      await refreshFromBackend();
+      return updatedPurchase;
     },
     [refreshFromBackend],
   );
@@ -844,61 +857,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     settingsApi.updateSettings(patch).catch(() => {});
   }, []);
 
-  const resetDemo = useCallback(() => {
-    setDb(seedDB());
-    settingsApi
-      .resetDemo()
-      .then((data) => {
-        if (data?.db) setDb(data.db);
-      })
-      .catch(() => {});
+  const performCleanReset = useCallback(async () => {
+    try {
+      const data = await settingsApi.wipeAllData();
+
+      if (!data?.success || !data?.db) {
+        throw new Error("Backend clean reset was not confirmed.");
+      }
+
+      setDb(data.db);
+
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem("erp_user");
+      } catch {}
+
+      window.location.assign("/login");
+    } catch (error) {
+      console.error("Clean reset failed:", error);
+      window.alert("Reset failed. No local session was cleared. Please check the server and try again.");
+    }
   }, []);
+
+  const resetDemo = useCallback(() => {
+    void performCleanReset();
+  }, [performCleanReset]);
 
   const wipeAllData = useCallback(() => {
-    setDb((d) => ({
-      ...d,
-      products: [],
-      units: [],
-      sales: [],
-      purchases: [],
-      purchaseAttachments: [],
-      creditNotes: [],
-      debitNotes: [],
-      returns: [],
-      repairs: [],
-      expenses: [],
-      payments: [],
-      quotations: [],
-      employees: [],
-      attendance: [],
-      payroll: [],
-      stockMovements: [],
-      customerLedger: [],
-      supplierLedger: [],
-      cashbook: [],
-      auditLogs: [],
-      orders: [],
-      customers: [{ id: "c0", name: "Cash / Walk-in Customer", phone: "9999999999", createdAt: todayISO() }],
-      suppliers: [],
-    }));
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {}
-
-    settingsApi
-      .wipeAllData()
-      .then((data) => {
-        if (data?.db) {
-          setDb(data.db);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(data.db));
-          } catch {}
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to wipe data on backend:", err);
-      });
-  }, []);
+    void performCleanReset();
+  }, [performCleanReset]);
 
   const createOrder = useCallback(
     async (input: CreateOrderInput): Promise<CustomerOrder> => {
@@ -1034,6 +1021,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       recordSale,
       cancelSale,
       recordPurchase,
+      updatePurchase,
       recordSaleReturn,
       recordPurchaseReturn,
       addRepair,
@@ -1075,6 +1063,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       recordSale,
       cancelSale,
       recordPurchase,
+      updatePurchase,
       recordSaleReturn,
       recordPurchaseReturn,
       addRepair,

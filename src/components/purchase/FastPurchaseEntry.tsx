@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Field, Input, Modal, Select } from "../ui";
 import { useStore } from "@/lib/store";
+import { imeiApi } from "@/services/api";
 import { inr, todayISO } from "@/lib/format";
 import type { LineItem, PaymentMode, Purchase, Supplier } from "@/lib/types";
 import { ImeiScannerModal } from "../ImeiScannerModal";
@@ -9,24 +10,29 @@ import { FastAddProductModal } from "./FastAddProductModal";
 import { BulkImeiModal } from "./BulkImeiModal";
 import { QuickProductModal } from "../QuickProductModal";
 import { cleanBarcodeImei, playScanBeep } from "@/lib/barcodeScannerHelper";
+import { calculatePurchaseImeiRates } from "@/lib/purchaseImeiCalculation";
 
 interface FastPurchaseEntryProps {
   onSavedPurchase: (purchase: Purchase) => void;
   onViewInvoice?: (purchase: Purchase) => void;
   onOpenAddPayment?: (purchase: Purchase) => void;
+  editingPurchase?: Purchase | null;
+  onCancelEdit?: () => void;
 }
 
 export function FastPurchaseEntry({
   onSavedPurchase,
   onViewInvoice,
   onOpenAddPayment,
+  editingPurchase = null,
+  onCancelEdit,
 }: FastPurchaseEntryProps) {
-  const { db, recordPurchase, refreshFromBackend } = useStore();
+  const { db, recordPurchase, updatePurchase, refreshFromBackend, updateProduct } = useStore();
 
   // PURCHASE TYPE: GST vs Non-GST
   const [purchaseType, setPurchaseType] = useState<"GST" | "NON_GST">("GST");
   // RATE MODE: INCLUSIVE (Price includes GST) vs EXCLUSIVE (Price excludes GST)
-  const [rateMode, setRateMode] = useState<"INCLUSIVE" | "EXCLUSIVE">("INCLUSIVE");
+  const [rateMode, setRateMode] = useState<"INCLUSIVE" | "EXCLUSIVE">("EXCLUSIVE");
 
   const [purchaseMode, setPurchaseMode] = useState<"Regular Purchase" | "Opening Purchase" | "Other">("Regular Purchase");
 
@@ -74,6 +80,7 @@ export function FastPurchaseEntry({
   // PRODUCTS / INWARD ITEMS
   const [items, setItems] = useState<LineItem[]>([]);
   const [imeisByProduct, setImeisByProduct] = useState<Record<string, string[]>>({});
+  const [imeiRatesByProduct, setImeiRatesByProduct] = useState<Record<string, Record<string, number>>>({});
   const [productSearchQuery, setProductSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -87,9 +94,6 @@ export function FastPurchaseEntry({
   const [quickProductHierarchyOpen, setQuickProductHierarchyOpen] = useState(false);
   const [scannerProduct, setScannerProduct] = useState<{ id: string; name: string; qty: number } | null>(null);
   const [bulkImeiProduct, setBulkImeiProduct] = useState<{ id: string; name: string; qty: number } | null>(null);
-
-  // Missing IMEI Confirmation Modal
-  const [missingImeiModalOpen, setMissingImeiModalOpen] = useState(false);
 
   // PAYMENT DETAILS
   const [paid, setPaid] = useState<number>(0);
@@ -109,6 +113,12 @@ export function FastPurchaseEntry({
   // Save State & Modals
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [changeSummary, setChangeSummary] = useState("");
+  const [changeReason, setChangeReason] = useState("");
+  const [unitImeiDrafts, setUnitImeiDrafts] = useState<Record<string, string>>({});
+  const [unitImeiReason, setUnitImeiReason] = useState("");
+  const [unitImeiSavingId, setUnitImeiSavingId] = useState<string | null>(null);
+  const [unitImeiFeedback, setUnitImeiFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [duplicateWarning, setDuplicateWarning] = useState<any | null>(null);
   const [allowDuplicateOverride, setAllowDuplicateOverride] = useState(false);
   const [successSavedPurchase, setSuccessSavedPurchase] = useState<Purchase | null>(null);
@@ -139,6 +149,102 @@ export function FastPurchaseEntry({
       setSelectedAccountId("");
     }
   }, [paymentMethod, paymentAccounts]);
+
+  // PREFILL EXISTING PURCHASE FOR EDIT
+  useEffect(() => {
+    if (!editingPurchase) return;
+
+    const p = editingPurchase;
+    setPurchaseType(p.purchaseType || "GST");
+    setRateMode(p.rateMode === "INCLUSIVE" ? "INCLUSIVE" : "EXCLUSIVE");
+    setSelectedDealerId(p.supplierId || p.dealerId || "");
+    setInvoiceNo(p.invoiceNo || "");
+    setInvoiceDate(p.date || todayISO());
+    setReferenceNo(p.originalInvoiceNo || p.referenceNo || "");
+    setReferenceDate(p.originalInvoiceDate || "");
+    setDueDate(p.dueDate || "");
+    setTransport(p.dispatchedThrough || "");
+    setVehicleNo("");
+    setDeliveryNoteNo(p.deliveryNoteNo || "");
+    setDeliveryNoteDate(p.deliveryNoteDate || "");
+    setDispatchDocNo(p.dispatchDocNo || "");
+    setDispatchDocDate(p.dispatchDocDate || "");
+    setDestination(p.destination || "");
+    setTermsOfDelivery(p.termsOfDelivery || "");
+    setPaymentTerms(p.paymentTerms || "");
+    setOtherReferences(p.otherReferences || "");
+    setPlaceOfSupply(p.placeOfSupply || "Madhya Pradesh");
+    setStateCode(p.stateCode || "23");
+    setOtherCharges(Number(p.otherCharges || 0));
+    setRoundOff(Number(p.roundOff || 0));
+    setTdsApplicable(Boolean(p.tdsApplicable));
+    setTdsRate(Number(p.tdsRate || 10));
+    setTdsSection(p.tdsSection || "TDS 194R Payable @ 10%");
+    setPaid(0);
+    setIsManualPaidEdited(true);
+    setAttachments([]);
+    setChangeSummary("");
+    setChangeReason("");
+    setShowMoreDetails(true);
+    setShowAdditionalFinancials(true);
+
+    const loadedItems = (p.items || []).map((item: any) => ({
+      ...item,
+      qty: Number(item.qty || 1),
+      price: Number(item.rateExcludingTax ?? item.costPrice ?? item.price ?? 0),
+      costPrice: Number(item.rateExcludingTax ?? item.costPrice ?? item.price ?? 0),
+      rateExcludingTax: Number(item.rateExcludingTax ?? item.costPrice ?? item.price ?? 0),
+      rateIncludingTax: Number(item.rateIncludingTax ?? item.price ?? 0),
+    }));
+
+    setItems(loadedItems);
+
+    const imeis: Record<string, string[]> = {};
+    const rates: Record<string, Record<string, number>> = {};
+
+    // Restore original serialized units and their individual purchase rates.
+    const existingUnits = (db.units || []).filter(
+      (unit: any) => unit.purchaseId === p.id
+    );
+
+    loadedItems.forEach((item: any) => {
+      const productUnits = existingUnits.filter(
+        (unit: any) => unit.productId === item.productId
+      );
+
+      const itemImeis = Array.isArray(item.imeis) ? item.imeis.filter(Boolean) :
+        item.imei ? [item.imei] : [];
+
+      const unitImeis = productUnits.flatMap((unit: any) =>
+        [unit.imei1, unit.imei2].filter(Boolean)
+      );
+
+      const list = [...new Set([...itemImeis, ...unitImeis])];
+
+      imeis[item.productId] = list;
+      const productRates: Record<string, number> = {};
+
+      list.forEach((imei: string) => {
+        const unit = productUnits.find(
+          (candidate: any) =>
+            candidate.imei1 === imei || candidate.imei2 === imei
+        );
+
+        productRates[imei] = Number(
+          unit?.originalPurchaseRate ??
+          unit?.purchasePrice ??
+          item.rateExcludingTax ??
+          item.price ??
+          0
+        );
+      });
+
+      rates[item.productId] = productRates;
+    });
+
+    setImeisByProduct(imeis);
+    setImeiRatesByProduct(rates);
+  }, [editingPurchase?.id, db.units]);
 
   // Selected Dealer details
   const selectedDealer = useMemo(() => {
@@ -182,7 +288,8 @@ export function FastPurchaseEntry({
     const existing = db.purchases.find(
       (p) =>
         (p.supplierId === selectedDealerId || p.dealerId === selectedDealerId) &&
-        p.invoiceNo.trim().toLowerCase() === trimmedInv
+        p.invoiceNo.trim().toLowerCase() === trimmedInv &&
+        p.id !== editingPurchase?.id
     );
 
     if (existing) {
@@ -190,7 +297,7 @@ export function FastPurchaseEntry({
     } else {
       setDuplicateWarning(null);
     }
-  }, [selectedDealerId, invoiceNo, db.purchases]);
+  }, [selectedDealerId, invoiceNo, db.purchases, editingPurchase?.id]);
 
   // Auto Generate Invoice Number
   const handleAutoGenerateInvoiceNo = async () => {
@@ -225,41 +332,21 @@ export function FastPurchaseEntry({
       .slice(0, 8);
   }, [db.products, productSearchQuery]);
 
-  // Helper to generate a valid unique 15-digit dummy IMEI
-  const generateUniqueImei = (existingImeis: Set<string>): string => {
-    while (true) {
-      const part1 = "86" + Math.floor(100000 + Math.random() * 900000);
-      const part2 = Math.floor(1000000 + Math.random() * 9000000);
-      const candidate = `${part1}${part2}`.slice(0, 15);
-      const existsInDb = db.units.some((u) => u.imei1 === candidate || u.imei2 === candidate);
-      if (!existingImeis.has(candidate) && !existsInDb) {
-        existingImeis.add(candidate);
-        return candidate;
-      }
-    }
-  };
+  // Keep a default rate for every IMEI. Existing manually edited rates are preserved.
+  const seedImeiRates = (
+    productId: string,
+    imeis: string[],
+    defaultRate: number,
+    previous: Record<string, Record<string, number>>
+  ) => {
+    const current = previous[productId] || {};
+    const next: Record<string, number> = {};
 
-  // Auto-fill dummy IMEIs for a product
-  const handleAutoFillImeisForProduct = (productId: string, targetQty: number) => {
-    const currentList = imeisByProduct[productId] || [];
-    const needed = targetQty - currentList.length;
-    if (needed <= 0) return;
+    imeis.forEach((imei) => {
+      next[imei] = current[imei] ?? defaultRate;
+    });
 
-    const allUsedImeis = new Set<string>();
-    Object.values(imeisByProduct).forEach((list) => list.forEach((im) => allUsedImeis.add(im)));
-
-    const generated: string[] = [];
-    for (let i = 0; i < needed; i++) {
-      generated.push(generateUniqueImei(allUsedImeis));
-    }
-
-    setImeisByProduct((prev) => ({
-      ...prev,
-      [productId]: [...currentList, ...generated],
-    }));
-
-    playScanBeep(true);
-    setErrorMessage("");
+    return { ...previous, [productId]: next };
   };
 
   // Fast add product from quick search selection
@@ -322,6 +409,9 @@ export function FastPurchaseEntry({
     sellingPrice?: number;
     mrp?: number;
   }) => {
+    // Persist IMEI / serial tracking selection for this product.
+    updateProduct(newItem.productId, { tracked: newItem.tracked });
+
     const rate = newItem.price;
     const gst = purchaseType === "NON_GST" ? 0 : newItem.gstRate;
 
@@ -366,6 +456,11 @@ export function FastPurchaseEntry({
         delete copy[item.productId];
         return copy;
       });
+      setImeiRatesByProduct((prev) => {
+        const copy = { ...prev };
+        delete copy[item.productId];
+        return copy;
+      });
     }
     setItems((curr) => curr.filter((_, i) => i !== index));
   };
@@ -385,95 +480,60 @@ export function FastPurchaseEntry({
       const qty = Math.max(1, item.qty || 1);
       const gstRate = purchaseType === "NON_GST" ? 0 : item.gstRate !== undefined ? item.gstRate : item.gst !== undefined ? item.gst : 18;
 
-      // The entered rate
-      const rawEnteredRate = item.rateExcludingTax !== undefined ? item.rateExcludingTax : item.price;
-      const discountPct = Math.max(0, item.discountPct || 0);
-
-      let rateExcl = 0;
-      let rateIncl = 0;
-      let taxable = 0;
-      let cgstPct = 0;
-      let cgstAmount = 0;
-      let sgstPct = 0;
-      let sgstAmount = 0;
-      let igstPct = 0;
-      let igstAmount = 0;
-      let totalAmount = 0;
-      let discountAmount = 0;
-
-      if (purchaseType === "NON_GST" || gstRate === 0) {
-        // NON-GST: Rate is strictly without tax, Tax is 0%
-        rateExcl = rawEnteredRate;
-        rateIncl = rawEnteredRate;
-        const gross = rateExcl * qty;
-        discountAmount = item.discountAmount || Math.round(((gross * discountPct) / 100) * 100) / 100;
-        taxable = Math.max(0, Math.round((gross - discountAmount) * 100) / 100);
-        totalAmount = taxable;
-      } else if (rateMode === "INCLUSIVE") {
-        // TAX INCLUSIVE: User entered the Net Rate (Includes GST). DO NOT ADD GST AGAIN!
-        rateIncl = rawEnteredRate;
-        rateExcl = Math.round((rateIncl / (1 + gstRate / 100)) * 100) / 100;
-
-        const grossTotal = rateIncl * qty;
-        discountAmount = item.discountAmount || Math.round(((grossTotal * discountPct) / 100) * 100) / 100;
-        totalAmount = Math.max(0, Math.round((grossTotal - discountAmount) * 100) / 100);
-
-        // Back-calculate taxable and tax amounts
-        taxable = Math.round((totalAmount / (1 + gstRate / 100)) * 100) / 100;
-        const lineTax = Math.round((totalAmount - taxable) * 100) / 100;
-
-        if (isIntrastate) {
-          cgstPct = gstRate / 2;
-          sgstPct = gstRate / 2;
-          cgstAmount = Math.round((lineTax / 2) * 100) / 100;
-          sgstAmount = Math.round((lineTax - cgstAmount) * 100) / 100;
-        } else {
-          igstPct = gstRate;
-          igstAmount = lineTax;
-        }
-      } else {
-        // TAX EXCLUSIVE: User entered Base Rate (Excludes GST). GST is added on top.
-        rateExcl = rawEnteredRate;
-        rateIncl = Math.round(rateExcl * (1 + gstRate / 100) * 100) / 100;
-
-        const gross = rateExcl * qty;
-        discountAmount = item.discountAmount || Math.round(((gross * discountPct) / 100) * 100) / 100;
-        taxable = Math.max(0, Math.round((gross - discountAmount) * 100) / 100);
-
-        if (isIntrastate) {
-          cgstPct = gstRate / 2;
-          sgstPct = gstRate / 2;
-          cgstAmount = Math.round(taxable * (cgstPct / 100) * 100) / 100;
-          sgstAmount = Math.round(taxable * (sgstPct / 100) * 100) / 100;
-        } else {
-          igstPct = gstRate;
-          igstAmount = Math.round(taxable * (igstPct / 100) * 100) / 100;
-        }
-
-        totalAmount = Math.round((taxable + cgstAmount + sgstAmount + igstAmount) * 100) / 100;
-      }
+      // Use individual entered rates when all IMEIs are present for a tracked product.
+      const rawEnteredRate = Number(
+        rateMode === "INCLUSIVE"
+          ? (item.rateIncludingTax ?? item.price ?? 0)
+          : (item.rateExcludingTax ?? item.price ?? 0)
+      );
+      const itemImeis = imeisByProduct[item.productId] || [];
+      const isTrackedProduct = Boolean(db.products.find((product) => product.id === item.productId)?.tracked);
+      const hasCompleteImeiRates = isTrackedProduct && itemImeis.length === qty;
+      const unitEnteredRates = hasCompleteImeiRates
+        ? itemImeis.map((imei) => Math.max(0, Number(imeiRatesByProduct[item.productId]?.[imei] ?? rawEnteredRate) || 0))
+        : null;
+      const calculation = calculatePurchaseImeiRates({
+        qty,
+        gstRate,
+        purchaseType,
+        rateMode,
+        isIntrastate,
+        rawEnteredRate,
+        discountPct: item.discountPct ?? 0,
+        ...(item.discountAmount !== undefined ? { discountAmount: item.discountAmount } : {}),
+        itemImeis,
+        unitEnteredRates,
+      });
 
       return {
         ...item,
+        ...(calculation.imeiPurchaseRates ? {
+          imeiPurchaseRates: calculation.imeiPurchaseRates.map((detail) => ({
+            ...detail,
+            originalPurchaseRate: Number(
+              imeiRatesByProduct[item.productId]?.[detail.imei] ?? rawEnteredRate
+            ),
+          })),
+        } : {}),
         qty,
-        rateExcludingTax: rateExcl,
-        rateIncludingTax: rateIncl,
-        price: rateExcl,
-        costPrice: rateExcl,
-        discountPct,
-        discountAmount,
-        taxableAmount: taxable,
+        rateExcludingTax: calculation.rateExcl,
+        rateIncludingTax: calculation.rateIncl,
+        price: calculation.rateExcl,
+        costPrice: calculation.rateExcl,
+        discountPct: item.discountPct ?? 0,
+        discountAmount: calculation.discountAmount,
+        taxableAmount: calculation.taxable,
         gstRate,
-        cgstPct,
-        cgstAmount,
-        sgstPct,
-        sgstAmount,
-        igstPct,
-        igstAmount,
-        totalAmount,
+        cgstPct: calculation.cgstPct,
+        cgstAmount: calculation.cgstAmount,
+        sgstPct: calculation.sgstPct,
+        sgstAmount: calculation.sgstAmount,
+        igstPct: calculation.igstPct,
+        igstAmount: calculation.igstAmount,
+        totalAmount: calculation.totalAmount,
       };
     });
-  }, [items, purchaseType, rateMode, isIntrastate]);
+  }, [items, purchaseType, rateMode, isIntrastate, imeisByProduct, imeiRatesByProduct, db.products]);
 
   // Financial totals
   const totalTaxable = useMemo(() => {
@@ -506,10 +566,10 @@ export function FastPurchaseEntry({
 
   // Auto-set paid to grandTotal if user hasn't manually edited paid
   useEffect(() => {
-    if (!isManualPaidEdited) {
+    if (!editingPurchase && !isManualPaidEdited) {
       setPaid(grandTotal);
     }
-  }, [grandTotal, isManualPaidEdited]);
+  }, [grandTotal, isManualPaidEdited, editingPurchase]);
 
   const dueAmount = useMemo(() => {
     return Math.max(0, Math.round((grandTotal - paid) * 100) / 100);
@@ -562,10 +622,12 @@ export function FastPurchaseEntry({
       return;
     }
 
-    setImeisByProduct((prev) => ({
-      ...prev,
-      [productId]: [...currentList, text],
-    }));
+    const nextImeis = [...currentList, text];
+    setImeisByProduct((prev) => ({ ...prev, [productId]: nextImeis }));
+    const defaultRate = item
+      ? (rateMode === "INCLUSIVE" ? item.rateIncludingTax : item.rateExcludingTax) ?? item.price
+      : 0;
+    setImeiRatesByProduct((prev) => seedImeiRates(productId, nextImeis, Number(defaultRate) || 0, prev));
 
     playScanBeep(true);
     setInlineImeiInputs((prev) => ({ ...prev, [productId]: "" }));
@@ -576,6 +638,21 @@ export function FastPurchaseEntry({
     setImeisByProduct((prev) => ({
       ...prev,
       [productId]: (prev[productId] || []).filter((im) => im !== imeiToRemove),
+    }));
+    setImeiRatesByProduct((prev) => {
+      const rates = { ...(prev[productId] || {}) };
+      delete rates[imeiToRemove];
+      return { ...prev, [productId]: rates };
+    });
+  };
+
+  const handleUpdateImeiRate = (productId: string, imei: string, value: number) => {
+    setImeiRatesByProduct((prev) => ({
+      ...prev,
+      [productId]: {
+        ...(prev[productId] || {}),
+        [imei]: Number.isFinite(value) && value >= 0 ? value : 0,
+      },
     }));
   };
 
@@ -601,11 +678,11 @@ export function FastPurchaseEntry({
     const repeatedItems: LineItem[] = candidate.items.map((i) => ({
       ...i,
       imeis: [] as string[],
-      imei: undefined,
     }));
 
     setItems(repeatedItems);
     setImeisByProduct({});
+    setImeiRatesByProduct({});
     handleAutoGenerateInvoiceNo();
     setPaid(candidate.total || 0);
 
@@ -704,6 +781,17 @@ export function FastPurchaseEntry({
 
       setItems(newItems);
       setImeisByProduct(newImeis);
+      setImeiRatesByProduct(
+        Object.fromEntries(
+          Object.entries(newImeis).map(([productId, imeis]) => {
+            const item = newItems.find((entry) => entry.productId === productId);
+            const defaultRate = item
+              ? (rateMode === "INCLUSIVE" ? item.rateIncludingTax : item.rateExcludingTax) ?? item.price
+              : 0;
+            return [productId, Object.fromEntries(imeis.map((imei) => [imei, Number(defaultRate) || 0]))];
+          })
+        )
+      );
     }
 
     setOcrConfirmModalOpen(false);
@@ -721,43 +809,6 @@ export function FastPurchaseEntry({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [selectedDealerId, invoiceNo, calculatedItems, paid, grandTotal, allowDuplicateOverride]);
 
-  // Check if any tracked items are missing IMEIs
-  const getMissingImeiItems = () => {
-    return calculatedItems.filter((item) => {
-      const prod = db.products.find((p) => p.id === item.productId);
-      if (!prod?.tracked) return false;
-      const entered = (imeisByProduct[item.productId] || []).length;
-      return entered < item.qty;
-    });
-  };
-
-  // Auto-Fill all missing IMEIs across all products
-  const handleAutoFillAllMissingImeis = () => {
-    const allUsedImeis = new Set<string>();
-    Object.values(imeisByProduct).forEach((list) => list.forEach((im) => allUsedImeis.add(im)));
-
-    const updatedImeis = { ...imeisByProduct };
-    calculatedItems.forEach((item) => {
-      const prod = db.products.find((p) => p.id === item.productId);
-      if (prod?.tracked) {
-        const currentList = updatedImeis[item.productId] || [];
-        const needed = item.qty - currentList.length;
-        if (needed > 0) {
-          const generated: string[] = [];
-          for (let i = 0; i < needed; i++) {
-            generated.push(generateUniqueImei(allUsedImeis));
-          }
-          updatedImeis[item.productId] = [...currentList, ...generated];
-        }
-      }
-    });
-
-    setImeisByProduct(updatedImeis);
-    setMissingImeiModalOpen(false);
-    return updatedImeis;
-  };
-
-  // FINAL SAVE PURCHASE
   const handleSavePurchase = async (forceAllowDuplicate = false) => {
     setErrorMessage("");
 
@@ -777,17 +828,14 @@ export function FastPurchaseEntry({
       setErrorMessage("Please add at least one product to the purchase bill.");
       return;
     }
+    if (editingPurchase && (!changeSummary.trim() || !changeReason.trim())) {
+      setErrorMessage("Please enter What changed? and Why changed? before updating.");
+      return;
+    }
 
     // Check duplicate invoice warning
     if (duplicateWarning && !forceAllowDuplicate && !allowDuplicateOverride) {
       setErrorMessage(`Invoice #${finalInvoiceNo} already exists for this dealer. Check 'Allow Duplicate' or enter a new number.`);
-      return;
-    }
-
-    // Check missing IMEIs for tracked products
-    const missing = getMissingImeiItems();
-    if (missing.length > 0) {
-      setMissingImeiModalOpen(true);
       return;
     }
 
@@ -805,6 +853,7 @@ export function FastPurchaseEntry({
     try {
       const payload: any = {
         purchaseType,
+        rateMode,
         purchaseMode,
         dealerId: selectedDealerId,
         supplierId: selectedDealerId,
@@ -814,12 +863,17 @@ export function FastPurchaseEntry({
         stateCode,
         items: calculatedItems,
         imeis: finalImeis,
+        imeiDetails: Object.fromEntries(
+          calculatedItems
+            .filter((item: any) => Array.isArray(item.imeiPurchaseRates))
+            .map((item: any) => [item.productId, item.imeiPurchaseRates])
+        ),
         otherCharges,
         roundOff,
         tdsApplicable,
         tdsRate: tdsApplicable ? tdsRate : 0,
         tdsAmount,
-        paid: Number(paid) || 0,
+        paid: editingPurchase ? 0 : (Number(paid) || 0),
         mode: paymentMethod,
         allowDuplicate,
         attachments,
@@ -842,15 +896,23 @@ export function FastPurchaseEntry({
       if (tdsApplicable && tdsSection) payload.tdsSection = tdsSection;
       if (selectedAccountId) payload.paymentAccountId = selectedAccountId;
 
-      const created = await recordPurchase(payload);
+      const created = editingPurchase
+        ? await updatePurchase(editingPurchase.id, {
+            ...payload,
+            changeSummary: changeSummary.trim(),
+            reason: changeReason.trim(),
+          })
+        : await recordPurchase(payload);
 
       // Show success modal
       setSuccessSavedPurchase(created);
       onSavedPurchase(created);
 
-      // Reset form state for next entry
+      // Reset form only after creating a new purchase.
+      if (!editingPurchase) {
       setItems([]);
       setImeisByProduct({});
+      setImeiRatesByProduct({});
       setInvoiceNo("");
       setPaid(0);
       setIsManualPaidEdited(false);
@@ -858,6 +920,10 @@ export function FastPurchaseEntry({
       setAttachments([]);
       setDuplicateWarning(null);
       setAllowDuplicateOverride(false);
+      } else {
+        setSuccessSavedPurchase(null);
+        onCancelEdit?.();
+      }
     } catch (err: any) {
       console.error("Purchase save error:", err);
       setErrorMessage(
@@ -866,6 +932,56 @@ export function FastPurchaseEntry({
       window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+
+  const purchaseCorrectionUnits = editingPurchase
+    ? (db.units || []).filter((unit: any) => unit.purchaseId === editingPurchase.id)
+    : [];
+
+  const handleCorrectPurchaseUnitIMEI = async (unitId: string, currentImei: string) => {
+    if (!editingPurchase) return;
+
+    const imei = String(unitImeiDrafts[unitId] || "").trim();
+    const reason = unitImeiReason.trim();
+
+    if (!imei) {
+      setUnitImeiFeedback({ type: "error", message: "Please enter the corrected IMEI." });
+      return;
+    }
+    if (!reason) {
+      setUnitImeiFeedback({ type: "error", message: "Correction reason is required." });
+      return;
+    }
+    if (currentImei && !window.confirm("Replace this unit's existing IMEI? Its sale, customer, stock status and financial records will remain unchanged.")) {
+      return;
+    }
+
+    setUnitImeiSavingId(unitId);
+    setUnitImeiFeedback(null);
+    try {
+      const result = await imeiApi.correctPurchaseUnitIMEI(
+        editingPurchase.id,
+        unitId,
+        imei,
+        reason
+      );
+      await refreshFromBackend();
+      setUnitImeiDrafts((previous) => ({ ...previous, [unitId]: "" }));
+      setUnitImeiFeedback({
+        type: "success",
+        message: result.unchanged
+          ? "This unit already has the same IMEI."
+          : "IMEI corrected successfully. Linked sale and stock records synchronized.",
+      });
+    } catch (error: any) {
+      setUnitImeiFeedback({
+        type: "error",
+        message: error?.message || "IMEI correction failed.",
+      });
+    } finally {
+      setUnitImeiSavingId(null);
     }
   };
 
@@ -1356,37 +1472,45 @@ export function FastPurchaseEntry({
                                 📋 Paste
                               </button>
 
-                              {!isComplete && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleAutoFillImeisForProduct(item.productId, item.qty)}
-                                  className="px-2 py-0.5 rounded text-[10.5px] font-bold bg-amber-100 text-amber-900 hover:bg-amber-200 transition-all cursor-pointer"
-                                  title="Auto fill remaining IMEIs"
-                                >
-                                  ⚡ Auto-Fill
-                                </button>
-                              )}
                             </div>
 
-                            {/* Scanned IMEIs chips */}
+                            {/* Individual IMEI purchase rates */}
                             {itemImeis.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1 max-h-16 overflow-y-auto">
-                                {itemImeis.map((im, i) => (
-                                  <span
-                                    key={im}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white border border-border/80 font-mono text-[10px] text-foreground"
-                                  >
-                                    <span className="text-muted-foreground">#{i + 1}</span>
-                                    <strong>{im}</strong>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveImei(item.productId, im)}
-                                      className="text-muted-foreground hover:text-destructive text-xs font-bold leading-none cursor-pointer"
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 mt-1 max-h-36 overflow-y-auto">
+                                {itemImeis.map((im, i) => {
+                                  const defaultRate = rateMode === "INCLUSIVE"
+                                    ? (item.rateIncludingTax ?? item.price)
+                                    : (item.rateExcludingTax ?? item.price);
+                                  const imeiRate = imeiRatesByProduct[item.productId]?.[im] ?? defaultRate;
+
+                                  return (
+                                    <div
+                                      key={im}
+                                      className="flex items-center gap-1.5 px-1.5 py-1 rounded bg-white border border-border/80 min-w-0"
                                     >
-                                      ×
-                                    </button>
-                                  </span>
-                                ))}
+                                      <span className="text-muted-foreground text-[10px] shrink-0">#{i + 1}</span>
+                                      <strong className="font-mono text-[10px] truncate flex-1" title={im}>{im}</strong>
+                                      <span className="text-[10px] text-muted-foreground">₹</span>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        aria-label={`Purchase rate for IMEI ${im}`}
+                                        value={imeiRate}
+                                        onChange={(e) => handleUpdateImeiRate(item.productId, im, Number(e.target.value))}
+                                        className="h-6 w-20 rounded border border-border/80 px-1 text-right font-mono text-[10.5px] outline-none focus:border-primary"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveImei(item.productId, im)}
+                                        className="text-muted-foreground hover:text-destructive text-xs font-bold leading-none cursor-pointer"
+                                        aria-label={`Remove IMEI ${im}`}
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
 
@@ -1446,7 +1570,11 @@ export function FastPurchaseEntry({
                           type="number"
                           step="0.01"
                           min="0"
-                          value={rateMode === "INCLUSIVE" ? item.rateIncludingTax : item.rateExcludingTax}
+                          value={
+                            rateMode === "INCLUSIVE"
+                              ? (items[idx]?.rateIncludingTax ?? items[idx]?.price ?? 0)
+                              : (items[idx]?.rateExcludingTax ?? items[idx]?.price ?? 0)
+                          }
                           onChange={(e) => {
                             const val = Number(e.target.value) || 0;
                             handleUpdateItem(idx, {
@@ -1521,6 +1649,9 @@ export function FastPurchaseEntry({
             </span>
           </div>
 
+          {/* Payment controls are create-only; edits must not change settlement. */}
+          {!editingPurchase && (
+          <>
           {/* Quick Payment Buttons */}
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -1602,6 +1733,9 @@ export function FastPurchaseEntry({
                   ))}
               </Select>
             </div>
+          )}
+
+          </>
           )}
 
           {/* Additional Financials Toggle */}
@@ -1712,6 +1846,109 @@ export function FastPurchaseEntry({
             </div>
           </div>
 
+          {editingPurchase && (
+            <section className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/60 p-4">
+              <div>
+                <div className="font-bold text-sky-950">Purchase Unit IMEI Correction</div>
+                <p className="mt-1 text-xs text-sky-800">
+                  Correct an existing unit IMEI without changing purchase totals, stock status, sale or customer records.
+                </p>
+              </div>
+
+              {purchaseCorrectionUnits.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No inventory units are linked to this purchase.</p>
+              ) : (
+                <div className="space-y-3">
+                  {purchaseCorrectionUnits.map((unit: any) => {
+                    const currentImei = String(unit.imei1 || unit.imei2 || "");
+                    const productName =
+                      db.products.find((product: any) => product.id === unit.productId)?.name ||
+                      unit.productId ||
+                      "Unknown product";
+                    const isSaving = unitImeiSavingId === unit.id;
+
+                    return (
+                      <div key={unit.id} className="rounded-lg border border-border bg-white p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">{productName}</span>
+                          <Badge tone={unit.status === "sold" ? "warning" : "neutral"}>
+                            {String(unit.status || "unknown").toUpperCase()}
+                          </Badge>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          Current IMEI: <span className="font-mono text-foreground">{currentImei || "Not assigned"}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <div className="min-w-0 flex-1">
+                            <Input
+                              value={unitImeiDrafts[unit.id] || ""}
+                              onChange={(e) =>
+                                setUnitImeiDrafts((previous) => ({ ...previous, [unit.id]: e.target.value }))
+                              }
+                              placeholder="Enter actual IMEI"
+                              className="h-9 text-xs font-mono"
+                              disabled={isSaving}
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="primary"
+                            disabled={isSaving || !String(unitImeiDrafts[unit.id] || "").trim()}
+                            onClick={() => handleCorrectPurchaseUnitIMEI(unit.id, currentImei)}
+                          >
+                            {isSaving ? "Saving..." : "Save IMEI"}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <Field label="Correction reason *">
+                <Input
+                  value={unitImeiReason}
+                  onChange={(e) => setUnitImeiReason(e.target.value)}
+                  placeholder="Example: Actual IMEI received on original purchase bill"
+                  className="h-9 text-xs"
+                />
+              </Field>
+
+              {unitImeiFeedback && (
+                <p className={`text-xs font-medium ${unitImeiFeedback.type === "success" ? "text-emerald-700" : "text-rose-700"}`}>
+                  {unitImeiFeedback.message}
+                </p>
+              )}
+            </section>
+          )}
+
+          {editingPurchase && (
+            <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+              <div className="font-bold text-amber-900">Purchase Edit Audit</div>
+              <Field label="What changed? *">
+                <Input
+                  value={changeSummary}
+                  onChange={(e) => setChangeSummary(e.target.value)}
+                  placeholder="Example: Corrected product quantity and purchase rate"
+                />
+              </Field>
+              <Field label="Why changed? *">
+                <Input
+                  value={changeReason}
+                  onChange={(e) => setChangeReason(e.target.value)}
+                  placeholder="Enter the reason for this correction"
+                />
+              </Field>
+              <div className="text-xs text-amber-800">
+                Payment details cannot be changed while editing a purchase.
+              </div>
+              <Button type="button" variant="outline" onClick={onCancelEdit}>
+                Cancel Edit
+              </Button>
+            </div>
+          )}
+
           {/* SAVE PURCHASE BUTTON */}
           <div className="pt-2">
             <Button
@@ -1722,61 +1959,13 @@ export function FastPurchaseEntry({
               disabled={isSubmitting || items.length === 0}
               className="w-full text-[13.5px] font-bold h-11 tracking-wide shadow-md cursor-pointer"
             >
-              {isSubmitting ? "Saving Purchase Bill..." : "✓ SAVE PURCHASE (Ctrl+Enter)"}
+              {isSubmitting
+                ? (editingPurchase ? "Updating Purchase..." : "Saving Purchase Bill...")
+                : (editingPurchase ? "✓ UPDATE PURCHASE" : "✓ SAVE PURCHASE (Ctrl+Enter)") }
             </Button>
           </div>
         </div>
       </div>
-
-      {/* MODAL: MISSING IMEIs CONFIRMATION */}
-      {missingImeiModalOpen && (
-        <Modal
-          open={missingImeiModalOpen}
-          onClose={() => setMissingImeiModalOpen(false)}
-          title="⚡ Missing IMEIs - Auto-Fill & Save?"
-        >
-          <div className="space-y-4">
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[12.5px]">
-              <div className="font-bold mb-1">Some products do not have all IMEIs entered:</div>
-              <ul className="list-disc list-inside space-y-0.5 font-medium">
-                {getMissingImeiItems().map((item) => {
-                  const entered = (imeisByProduct[item.productId] || []).length;
-                  return (
-                    <li key={item.productId}>
-                      {item.name}: {entered} of {item.qty} IMEIs entered (Missing {item.qty - entered})
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-
-            <p className="text-[12px] text-muted-foreground">
-              Would you like to auto-generate unique 15-digit serial IMEIs for the missing slots and complete saving the bill now?
-            </p>
-
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setMissingImeiModalOpen(false)}
-              >
-                Enter IMEIs Manually
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                onClick={async () => {
-                  const updatedImeis = handleAutoFillAllMissingImeis();
-                  const finalInvoiceNo = invoiceNo.trim() || `PUR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
-                  await executePurchaseSave(finalInvoiceNo, updatedImeis, allowDuplicateOverride);
-                }}
-              >
-                ⚡ Auto-Fill IMEIs & Save Now
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
 
       {/* MODAL: SUCCESS SAVED PURCHASE */}
       {successSavedPurchase && (
@@ -1882,6 +2071,11 @@ export function FastPurchaseEntry({
               ...prev,
               [scannerProduct.id]: scanned,
             }));
+            const item = items.find((entry) => entry.productId === scannerProduct.id);
+            const defaultRate = item
+              ? (rateMode === "INCLUSIVE" ? item.rateIncludingTax : item.rateExcludingTax) ?? item.price
+              : 0;
+            setImeiRatesByProduct((prev) => seedImeiRates(scannerProduct.id, scanned, Number(defaultRate) || 0, prev));
             setScannerProduct(null);
           }}
         />
@@ -1904,6 +2098,11 @@ export function FastPurchaseEntry({
               ...prev,
               [bulkImeiProduct.id]: pasted,
             }));
+            const item = items.find((entry) => entry.productId === bulkImeiProduct.id);
+            const defaultRate = item
+              ? (rateMode === "INCLUSIVE" ? item.rateIncludingTax : item.rateExcludingTax) ?? item.price
+              : 0;
+            setImeiRatesByProduct((prev) => seedImeiRates(bulkImeiProduct.id, pasted, Number(defaultRate) || 0, prev));
             setBulkImeiProduct(null);
           }}
         />

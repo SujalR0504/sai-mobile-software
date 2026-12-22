@@ -5,7 +5,6 @@ import {
   createSubcategory,
   deleteBrand,
   deleteCategory,
-  deleteModel,
   deleteSubcategory,
   getBrands,
   getCategories,
@@ -160,8 +159,10 @@ export async function categoryRoutes({ request, url, pathname, method, db }: Rou
       return jsonResponse(updateModel(db, mId, body));
     }
     if (method === "DELETE") {
-      deleteModel(db, mId);
-      return jsonResponse({ success: true });
+      return jsonResponse({
+        success: false,
+        error: "Direct deletion is disabled. Use the administrator OTP deletion workflow."
+      }, 403);
     }
   }
 

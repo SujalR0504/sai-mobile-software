@@ -28,8 +28,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = (props) => {
     const cleanPhone = customerPhone.replace(/\D/g, "");
 
     const lines = [
-      `*${docProps.settings.shopName || "SHRI SAI MOBILE"}*`,
-      `${docProps.settings.tagline || "NO NEED TO WORRY"}`,
+      `*${docProps.settings.shopName || "Store"}*`,
+      `${docProps.settings.tagline || ""}`,
       `-----------------------------`,
       `*Invoice No:* ${docProps.invoiceNo}`,
       `*Date:* ${docProps.invoiceDate}`,
@@ -46,7 +46,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = (props) => {
       docProps.payment?.isEmi ? `*Finance Partner: ${docProps.payment.emiCompanyName} (Down Payment: ₹${docProps.payment.emiDownPayment || 0})*` : "",
       docProps.customerNote && docProps.customerNote.trim() ? `-----------------------------\n*Customer Note:*\n${docProps.customerNote.trim()}` : "",
       `-----------------------------`,
-      `Thank you for choosing ${docProps.settings.shopName || "SHRI SAI MOBILE"}!`,
+      `Thank you for choosing ${docProps.settings.shopName || "Store"}!`,
       `Support: ${docProps.settings.phone || ""}`
     ].filter(Boolean).join("\n");
 
@@ -73,7 +73,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = (props) => {
             <span className="text-orange-400 font-bold">📄</span>
             <div>
               <div className="font-bold text-sm tracking-wide flex items-center gap-2">
-                <span>{docProps.settings.shopName || "SHRI SAI MOBILE"} Invoice</span>
+                <span>{docProps.settings.shopName || "Store"} Invoice</span>
                 <span className="text-xs font-mono bg-orange-500/20 text-orange-400 px-2 py-0.5 rounded border border-orange-500/30">
                   {docProps.invoiceNo}
                 </span>

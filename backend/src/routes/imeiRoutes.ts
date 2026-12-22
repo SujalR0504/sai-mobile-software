@@ -1,5 +1,5 @@
 import { getUnits } from "../repositories/repository";
-import { getIMEI, validateIMEI } from "../services/imeiService";
+import { assignUnitIMEI, getIMEI, validateIMEI } from "../services/imeiService";
 import { searchImei, setUnitStatus } from "../services/stockService";
 import { errorResponse, jsonResponse, type RouteContext } from "./types";
 
@@ -47,10 +47,30 @@ export async function imeiRoutes({ request, url, pathname, method, db }: RouteCo
     return jsonResponse(getUnits(db));
   }
 
+  // Assign or explicitly replace IMEI on an existing unit.
+  // Only imei1 changes; all other unit links and status remain untouched.
+  const unitImeiMatch = pathname.match(/^\/api\/units\/([^/]+)\/imei$/);
+  if (unitImeiMatch && method === "PATCH") {
+    try {
+      const unitId = unitImeiMatch[1];
+      if (!unitId) return errorResponse("Invalid unit ID", 400, "VALIDATION_ERROR");
+      const body = await request.json();
+      const result = assignUnitIMEI(
+        db,
+        unitId,
+        body.imei,
+        body.replaceExisting === true
+      );
+      return jsonResponse(result);
+    } catch (err: any) {
+      return errorResponse(err?.message || "Failed to assign IMEI", 400, "VALIDATION_ERROR");
+    }
+  }
   // Set unit status
   const unitStatusMatch = pathname.match(/^\/api\/units\/([^/]+)\/status$/);
   if (unitStatusMatch && method === "PATCH") {
     const id = unitStatusMatch[1];
+    if (!id) return errorResponse("Invalid unit ID", 400, "VALIDATION_ERROR");
     const body = await request.json();
     setUnitStatus(db, id, body.status);
     return jsonResponse({ success: true, id, status: body.status });

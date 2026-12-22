@@ -28,6 +28,7 @@ import { InvoiceModal } from "@/components/invoice/InvoiceModal";
 import { saleToInvoiceProps } from "@/components/invoice/invoiceAdapters";
 import { Eye, FileText, Trash2, AlertTriangle } from "lucide-react";
 import { permissionsApi } from "@/services/api/permissionsApi";
+import { adminDeletionApi } from "@/services/api/adminDeletionApi";
 import { CancelSaleBillModal } from "@/components/sales/CancelSaleBillModal";
 
 export const Route = createFileRoute("/customers")({
@@ -38,7 +39,7 @@ export const Route = createFileRoute("/customers")({
 });
 
 function CustomersPage() {
-  const { db, addCustomer, updateCustomer, deleteCustomer, recordCustomerPayment } = useStore();
+  const { db, addCustomer, updateCustomer, recordCustomerPayment } = useStore();
   const [query, setQuery] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
@@ -53,24 +54,63 @@ function CustomersPage() {
   const [forceDeleteConfirm, setForceDeleteConfirm] = useState(false);
   const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleteOtp, setDeleteOtp] = useState("");
+  const [deleteOtpSent, setDeleteOtpSent] = useState(false);
 
   const openDeleteModal = (c: Customer) => {
     setCustomerToDelete(c);
     setForceDeleteConfirm(false);
     setDeleteError("");
+    setDeleteReason("");
+    setDeleteOtp("");
+    setDeleteOtpSent(false);
     setDeleteModalOpen(true);
   };
 
   const handleConfirmDeleteCustomer = async () => {
     if (!customerToDelete) return;
+
+    const reason = deleteReason.trim();
+
+    if (reason.length < 5 || reason.length > 500) {
+      setDeleteError("Reason must be between 5 and 500 characters.");
+      return;
+    }
+
+    if (deleteOtpSent && !/^\d{6}$/.test(deleteOtp.trim())) {
+      setDeleteError("Enter the valid 6-digit OTP.");
+      return;
+    }
+
     setIsDeletingCustomer(true);
     setDeleteError("");
+
     try {
-      await deleteCustomer(customerToDelete.id, forceDeleteConfirm);
-      setDeleteModalOpen(false);
-      setCustomerToDelete(null);
+      if (!deleteOtpSent) {
+        await adminDeletionApi.requestOtp(
+          "DELETE_CUSTOMER",
+          customerToDelete.id,
+          reason,
+          { force: forceDeleteConfirm }
+        );
+
+        setDeleteOtpSent(true);
+        setDeleteError("");
+      } else {
+        await adminDeletionApi.confirm(
+          "DELETE_CUSTOMER",
+          customerToDelete.id,
+          reason,
+          deleteOtp.trim()
+        );
+
+        setDeleteModalOpen(false);
+        setCustomerToDelete(null);
+        window.location.reload();
+      }
     } catch (err: any) {
-      setDeleteError(err.message || "Failed to delete customer");
+      setDeleteError(err.message || "Customer deletion failed.");
     } finally {
       setIsDeletingCustomer(false);
     }
@@ -877,6 +917,44 @@ function CustomersPage() {
                 </p>
               )}
 
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-foreground">
+                  Reason for deletion <span className="text-destructive">*</span>
+                </label>
+                <Input
+                  value={deleteReason}
+                  onChange={(e) => {
+                    setDeleteReason(e.target.value);
+                    setDeleteError("");
+                  }}
+                  placeholder="Enter reason for deleting this customer..."
+                  disabled={isDeletingCustomer || deleteOtpSent}
+                  maxLength={500}
+                />
+              </div>
+
+              {deleteOtpSent && (
+                <div className="space-y-1.5 rounded-lg border border-primary/30 bg-primary/5 p-3">
+                  <p className="text-xs font-semibold text-foreground">
+                    OTP sent to the configured administrator email.
+                  </p>
+                  <label className="text-xs font-bold text-foreground">
+                    Enter 6-digit OTP
+                  </label>
+                  <Input
+                    value={deleteOtp}
+                    onChange={(e) => {
+                      setDeleteOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                      setDeleteError("");
+                    }}
+                    placeholder="000000"
+                    inputMode="numeric"
+                    maxLength={6}
+                    disabled={isDeletingCustomer}
+                  />
+                </div>
+              )}
+
               {deleteError && (
                 <div className="p-2.5 rounded-lg bg-destructive/15 border border-destructive/30 text-destructive text-xs font-medium">
                   {deleteError}
@@ -898,12 +976,12 @@ function CustomersPage() {
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={isDeletingCustomer || (hasTransactions && !forceDeleteConfirm)}
+                  disabled={isDeletingCustomer || (hasTransactions && !forceDeleteConfirm) || deleteReason.trim().length < 5 || (deleteOtpSent && deleteOtp.length !== 6)}
                   onClick={handleConfirmDeleteCustomer}
                   className="gap-1 bg-destructive hover:bg-destructive/90 text-destructive-foreground font-bold shadow-xs"
                 >
                   <Trash2 className="size-3.5" />
-                  {isDeletingCustomer ? "Deleting..." : "Confirm Delete"}
+                  {isDeletingCustomer ? "Please wait..." : deleteOtpSent ? "Verify OTP & Delete" : "Request OTP"}
                 </Button>
               </div>
             </div>

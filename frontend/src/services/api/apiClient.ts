@@ -50,6 +50,7 @@ export async function apiRequest<T = any>(
   const response = await fetch(url, {
     ...options,
     headers,
+    credentials: "include",
   });
 
   const contentType = response.headers.get("Content-Type") || "";

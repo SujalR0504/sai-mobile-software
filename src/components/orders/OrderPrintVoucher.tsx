@@ -18,10 +18,10 @@ export function OrderPrintVoucher({
   open,
   onClose,
   order,
-  shopName = "SHRI SAI MOBILE",
-  shopPhone = "8770758326",
-  shopAddress = "In Front of Court, Near Prashant Restaurant, HARDA (M.P.) 461331",
-  shopGstin = "23ASFPG1385D1Z7",
+  shopName = "",
+  shopPhone = "",
+  shopAddress = "",
+  shopGstin = "",
 }: OrderPrintVoucherProps) {
   if (!open) return null;
 

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { initSchema, seedIfEmpty } from "./schema";
+import { initSchema } from "./schema";
 
 let dbInstance: DatabaseSync | null = null;
 
@@ -31,9 +31,8 @@ export function getDB(): DatabaseSync {
     dbInstance.exec("PRAGMA journal_mode = WAL;");
     dbInstance.exec("PRAGMA foreign_keys = ON;");
     
-    // Initialize tables and default seed data
+    // Initialize database schema without inserting demo data.
     initSchema(dbInstance);
-    seedIfEmpty(dbInstance);
   }
   return dbInstance;
 }

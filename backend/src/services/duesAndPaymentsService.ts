@@ -43,7 +43,9 @@ export function deleteCustomer(
   db: DatabaseSync,
   id: string,
   force = false,
-  user = "Admin"
+  user = "Admin",
+  reason = "",
+  manageTransaction = true
 ): { success: boolean; id: string; name: string } {
   const cust = db.prepare("SELECT * FROM customers WHERE id = ?").get(id) as any;
   if (!cust) {
@@ -76,7 +78,7 @@ export function deleteCustomer(
     );
   }
 
-  db.exec("BEGIN TRANSACTION;");
+  if (manageTransaction) db.exec("BEGIN TRANSACTION;");
   try {
     if (force) {
       // 1. Delete payment records for this customer
@@ -128,13 +130,13 @@ export function deleteCustomer(
       recordId: id,
       oldValue: { name: cust.name, phone: cust.phone, address: cust.address },
       newValue: { deleted: true, force },
-      reason: `Customer ${cust.name} deleted${force ? " (force delete)" : ""}`,
+      reason: reason.trim() || `Customer ${cust.name} deleted${force ? " (force delete)" : ""}`,
     });
 
-    db.exec("COMMIT;");
+    if (manageTransaction) db.exec("COMMIT;");
     return { success: true, id, name: cust.name };
   } catch (error) {
-    db.exec("ROLLBACK;");
+    if (manageTransaction) db.exec("ROLLBACK;");
     throw error;
   }
 }

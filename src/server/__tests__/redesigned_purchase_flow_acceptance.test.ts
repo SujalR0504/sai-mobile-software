@@ -499,4 +499,145 @@ describe("Redesigned E-Purchase / Dealer Purchase Flow - Acceptance Tests Suite"
     expect(minimalPurchase.total).toBe(4720); // 4000 + 18% GST (720)
     expect(minimalPurchase.dueAmount).toBe(4720);
   });
+
+  it("TEST 11: Per-IMEI purchase rates, consolidated invoice and sold-stock weighted average", () => {
+    const product = addProduct(db, {
+      name: "IMEI Rate Test Phone",
+      brand: "TEST",
+      model: "RATE-TEST-01",
+      category: "Mobile",
+      hsn: "85171300",
+      costPrice: 11000,
+      price: 14999,
+      mrp: 15999,
+      gst: 18,
+      tracked: true,
+      warrantyMonths: 12,
+    });
+
+    const imeis = [
+      "865778085253701",
+      "865778085253702",
+      "865778085253703",
+    ];
+
+    const firstRates = [10000, 11000, 12000];
+
+    const firstPurchase = recordPurchase(db, {
+      supplierId: abcDealerId,
+      invoiceNo: "IMEI-RATE-TEST-001",
+      date: "2026-11-28",
+      purchaseType: "GST",
+      mode: "Cash",
+      paid: 0,
+      imeiDetails: {
+        [product.id]: imeis.map((imei, index) => ({
+          imei,
+          purchaseRate: firstRates[index],
+        })),
+      },
+      items: [{
+        productId: product.id,
+        name: "IMEI Rate Test Phone",
+        qty: 3,
+        costPrice: 11000,
+        price: 14999,
+        rateExcludingTax: 11000,
+        gst: 18,
+        imeis,
+      }],
+    });
+
+    // Consolidated invoice: one product row, quantity three.
+    expect(firstPurchase.items).toHaveLength(1);
+    expect(firstPurchase.items[0].qty).toBe(3);
+
+    // GST-exclusive taxable value and GST.
+    expect(firstPurchase.subtotal).toBe(33000);
+    expect(firstPurchase.tax).toBe(5940);
+    expect(firstPurchase.total).toBe(38940);
+
+    // Each physical unit must retain its own purchase cost.
+    const storedUnits = db.prepare(`
+      SELECT imei1, purchase_price, cost_price, status
+      FROM units
+      WHERE product_id = ?
+      ORDER BY imei1
+    `).all(product.id) as any[];
+
+    expect(storedUnits).toHaveLength(3);
+
+    for (const unit of storedUnits) {
+      const expectedRate = firstRates[imeis.indexOf(unit.imei1)];
+      expect(unit.purchase_price).toBe(expectedRate);
+      expect(unit.cost_price).toBe(expectedRate);
+      expect(unit.status).toBe("available");
+    }
+
+    // Product master average: (10000 + 11000 + 12000) / 3.
+    let productMaster = db.prepare(
+      "SELECT purchase_price FROM products WHERE id = ?"
+    ).get(product.id) as any;
+
+    expect(productMaster.purchase_price).toBe(11000);
+
+    // Verify purchase history still returns one consolidated row.
+    const savedPurchase = getPurchaseById(db, firstPurchase.id);
+    expect(savedPurchase).toBeDefined();
+    expect(savedPurchase!.items).toHaveLength(1);
+    expect(savedPurchase!.items[0].qty).toBe(3);
+
+    // Sell the 10000-cost unit. It must not contribute to future average.
+    db.prepare(`
+      UPDATE units
+      SET status = 'sold'
+      WHERE product_id = ? AND imei1 = ?
+    `).run(product.id, imeis[0]);
+
+    const secondImei = "865778085253704";
+
+    recordPurchase(db, {
+      supplierId: abcDealerId,
+      invoiceNo: "IMEI-RATE-TEST-002",
+      date: "2026-11-28",
+      purchaseType: "GST",
+      mode: "Cash",
+      paid: 0,
+      imeiDetails: {
+        [product.id]: [{
+          imei: secondImei,
+          purchaseRate: 13000,
+        }],
+      },
+      items: [{
+        productId: product.id,
+        name: "IMEI Rate Test Phone",
+        qty: 1,
+        costPrice: 13000,
+        price: 14999,
+        rateExcludingTax: 13000,
+        gst: 18,
+        imeis: [secondImei],
+      }],
+    });
+
+    // Available stock: 11000 + 12000 + 13000 = 36000 / 3.
+    // Sold unit at 10000 is excluded.
+    productMaster = db.prepare(
+      "SELECT purchase_price FROM products WHERE id = ?"
+    ).get(product.id) as any;
+
+    expect(productMaster.purchase_price).toBe(12000);
+
+    const soldUnit = db.prepare(`
+      SELECT status, purchase_price, cost_price
+      FROM units
+      WHERE product_id = ? AND imei1 = ?
+    `).get(product.id, imeis[0]) as any;
+
+    expect(soldUnit.status).toBe("sold");
+    expect(soldUnit.purchase_price).toBe(10000);
+    expect(soldUnit.cost_price).toBe(10000);
+  });
+
 });

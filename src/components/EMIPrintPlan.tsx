@@ -26,9 +26,9 @@ export function EMIPrintPlan({
   productName = "Mobile Phone / Device",
   imei,
   financeCompany = "Direct / Partner NBFC",
-  shopName = "SHRI SAI MOBILE",
-  shopPhone = "8817740040",
-  shopAddress = "Bus Stand, Near Over Bridge, Harda (M.P.)",
+  shopName = "",
+  shopPhone = "",
+  shopAddress = "",
   shopGstin,
 }: EMIPrintPlanProps) {
   if (!open) return null;

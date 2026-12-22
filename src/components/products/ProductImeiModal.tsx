@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Badge, Button, Field, Input, Modal } from "@/components/ui";
+import { Input as InputWithRef } from "@/components/ui/input";
 import { inr } from "@/lib/format";
 import type { Product, Unit } from "@/lib/types";
 import {
@@ -49,6 +50,7 @@ export function ProductImeiModal({
   const [bulkText, setBulkText] = useState("");
   const [showBulkPaste, setShowBulkPaste] = useState(false);
   const [purchasePrice, setPurchasePrice] = useState<number>(0);
+  const [quantity, setQuantity] = useState<number>(1);
 
   // Camera states
   const [cameraActive, setCameraActive] = useState(false);
@@ -77,6 +79,7 @@ export function ProductImeiModal({
       setBulkText("");
       setShowBulkPaste(false);
       setPurchasePrice(product.purchasePrice || 0);
+      setQuantity(1);
       setFeedback(null);
       // Scanner gun is default primary; camera can be toggled if needed
       setCameraActive(false);
@@ -115,6 +118,12 @@ export function ProductImeiModal({
         return false;
       }
 
+      // Do not accept more IMEIs than the inward quantity.
+      if (imeis.length >= quantity) {
+        setFeedback({ type: "error", text: `Quantity limit reached (${quantity}).` });
+        playScanBeep(false);
+        return false;
+      }
       // Check if already in current scan list
       if (imeis.includes(cleaned)) {
         setFeedback({
@@ -163,7 +172,7 @@ export function ProductImeiModal({
       }, 50);
       return true;
     },
-    [imeis, existingUnits]
+    [imeis, existingUnits, quantity]
   );
 
   // Global window listener for TVS BS-C101 Star and any USB Barcode Scanner gun
@@ -375,16 +384,33 @@ export function ProductImeiModal({
 
   // Sync from bulk textarea if user pastes multiple lines
   const handleBulkTextChange = (text: string) => {
-    setBulkText(text);
     const parsed = text
       .split("\n")
       .map((l) => l.trim().replace(/[\s\-_]/g, ""))
       .filter((l) => l.length >= 8);
 
     const unique = Array.from(new Set(parsed));
-    setImeis(unique);
-  };
 
+    if (unique.length > quantity) {
+      setFeedback({ type: "error", text: `Only ${quantity} IMEI(s) allowed for this inward quantity.` });
+      return;
+    }
+
+    const duplicate = unique.find((imei) =>
+      existingUnits.some(
+        (u) => u.imei1 === imei || u.imei2 === imei || u.serial === imei
+      )
+    );
+
+    if (duplicate) {
+      setFeedback({ type: "error", text: `Duplicate: IMEI ${duplicate} already exists in inventory.` });
+      return;
+    }
+
+    setBulkText(unique.join("\n"));
+    setImeis(unique);
+    setFeedback(null);
+  };
   const removeImei = (val: string) => {
     const next = imeis.filter((i) => i !== val);
     setImeis(next);
@@ -410,10 +436,10 @@ export function ProductImeiModal({
   // Final submission to inventory
   const handleAddAllToInventory = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!product || imeis.length === 0) return;
+    if (!product || !Number.isInteger(quantity) || quantity < 1 || imeis.length > quantity) return;
 
-    const rows = imeis.map((imei) => ({
-      imei1: imei,
+    const rows = Array.from({ length: quantity }, (_, index) => ({
+      imei1: imeis[index] || "",
       purchasePrice: purchasePrice || product.purchasePrice || 0,
     }));
 
@@ -426,7 +452,7 @@ export function ProductImeiModal({
 
   if (!product) return null;
 
-  const totalCost = imeis.length * (purchasePrice || product.purchasePrice || 0);
+  const totalCost = quantity * (purchasePrice || product.purchasePrice || 0);
 
   return (
     <Modal
@@ -445,7 +471,7 @@ export function ProductImeiModal({
             <div>
               <div className="text-[14px] font-bold text-foreground flex items-center gap-2">
                 <span>{product.name}</span>
-                <Badge tone="brand">{product.brand}</Badge>
+                <Badge tone="info">{product.brand}</Badge>
               </div>
               <div className="text-[12px] text-muted-foreground flex items-center gap-2 mt-0.5">
                 <span>Category: <strong>{product.category || "Mobile"}</strong></span>
@@ -537,7 +563,7 @@ export function ProductImeiModal({
           {/* Input & Add Button */}
           <form onSubmit={handleManualAddSubmit} className="flex gap-2">
             <div className="relative flex-1">
-              <Input
+              <InputWithRef
                 ref={manualInputRef}
                 value={manualInput}
                 onChange={(e) => setManualInput(e.target.value)}
@@ -795,7 +821,20 @@ export function ProductImeiModal({
 
         {/* Cost & Inward Summary */}
         <div className="p-3 rounded-xl border border-border/80 bg-muted/20 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-end flex-wrap gap-3">
+            <Field label="Inward Quantity" className="w-32">
+              <Input
+                type="number"
+                min={1}
+                step={1}
+                value={quantity}
+                onChange={(e) => {
+                  const next = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                  setQuantity(Math.max(next, imeis.length));
+                }}
+                className="h-9 text-xs font-semibold"
+              />
+            </Field>
             <Field label="Purchase Cost per Unit (₹)" className="w-44">
               <Input
                 type="number"
@@ -805,7 +844,7 @@ export function ProductImeiModal({
               />
             </Field>
             <div className="text-xs text-muted-foreground pt-4">
-              Cost will be recorded for each of the {imeis.length} unit(s).
+              Cost will be recorded for each of the {quantity} unit(s).
             </div>
           </div>
 
@@ -831,12 +870,12 @@ export function ProductImeiModal({
             <Button
               type="button"
               variant="primary"
-              disabled={imeis.length === 0}
+              disabled={!Number.isInteger(quantity) || quantity < 1 || imeis.length > quantity}
               onClick={handleAddAllToInventory}
               className="gap-1.5"
             >
               <Check className="w-4 h-4" />
-              Add {imeis.length} {imeis.length === 1 ? "Unit" : "Units"} to Inventory
+              Add {quantity} {quantity === 1 ? "Unit" : "Units"} to Inventory
             </Button>
           </div>
         </div>

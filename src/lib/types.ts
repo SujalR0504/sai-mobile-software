@@ -361,6 +361,7 @@ export interface Unit {
   imei2?: string;
   serial?: string;
   purchasePrice: number;
+  originalPurchaseRate?: number;
   sellingPrice?: number;
   status: UnitStatus;
   purchaseId?: string;

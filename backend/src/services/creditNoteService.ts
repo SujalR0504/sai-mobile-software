@@ -652,8 +652,8 @@ export function refundCreditNote(db: DatabaseSync, creditNoteId: string, input: 
     db.prepare(`
       INSERT INTO note_refunds (
         id, note_type, note_id, party_type, party_id, amount, payment_method,
-        payment_account_id, reference_number, reference_no, date, remarks, created_by, created_at
-      ) VALUES (?, 'CREDIT_NOTE', ?, 'CUSTOMER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        payment_account_id, reference_number, date, remarks, created_by, created_at
+      ) VALUES (?, 'CREDIT_NOTE', ?, 'CUSTOMER', ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       refundId,
       creditNoteId,
@@ -661,7 +661,6 @@ export function refundCreditNote(db: DatabaseSync, creditNoteId: string, input: 
       input.amount,
       method,
       accountId,
-      refNum,
       refNum,
       date,
       remarks,
