@@ -79,20 +79,30 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     throw new Error("Purchase must contain at least one item");
   }
 
-  const dealerId = input.dealerId || input.supplierId;
-  if (!dealerId) {
+  const dealerId = input.dealerId || input.supplierId || "";
+  const isWithoutBill = Boolean(input.invoiceNo && input.invoiceNo.startsWith("NO-BILL-"));
+  if (!dealerId && !isWithoutBill) {
     throw new Error("Dealer/Supplier ID is required");
   }
 
+  let effectiveDealerId = dealerId;
+  if (!effectiveDealerId && isWithoutBill) {
+    effectiveDealerId = "sup_none";
+    db.prepare(
+      `INSERT OR IGNORE INTO suppliers (id, name, phone)
+       VALUES ('sup_none', 'No Dealer (Without Bill)', '')`
+    ).run();
+  }
+
   // Validate Supplier / Dealer
-  const dealer = db.prepare("SELECT id, name, gstin, state, state_code FROM suppliers WHERE id = ?").get(dealerId) as any;
+  const dealer = db.prepare("SELECT id, name, gstin, state, state_code FROM suppliers WHERE id = ?").get(effectiveDealerId) as any;
   if (!dealer) {
-    throw new Error(`Dealer '${dealerId}' not found`);
+    throw new Error(`Dealer '${effectiveDealerId}' not found`);
   }
 
   const purchaseType = input.purchaseType || "GST";
   const rateMode = input.rateMode === "INCLUSIVE" ? "INCLUSIVE" : "EXCLUSIVE";
-  const stateCode = input.stateCode || dealer.state_code || (dealer.gstin ? dealer.gstin.substring(0, 2) : "23");
+  const stateCode = input.stateCode || dealer?.state_code || (dealer?.gstin ? dealer.gstin.substring(0, 2) : "23");
   const isIntrastate = stateCode === "23";
 
   // Consolidate IMEIs per product
@@ -354,7 +364,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
   // Check duplicate invoice for this dealer
   const existingInv = db.prepare(
     "SELECT id, invoice_no FROM purchases WHERE supplier_id = ? AND LOWER(TRIM(invoice_no)) = LOWER(TRIM(?))"
-  ).get(dealerId, invoiceNo) as any;
+  ).get(effectiveDealerId, invoiceNo) as any;
   if (existingInv && !input.allowDuplicate) {
     throw new Error(`Purchase invoice already exists for this dealer.`);
   }
@@ -392,7 +402,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       purchaseType,
       rateMode,
       date,
-      dealerId,
+      effectiveDealerId,
       input.originalInvoiceNo || null,
       input.originalInvoiceDate || null,
       input.referenceNo || null,
@@ -620,7 +630,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       insertPaymentStmt.run(
         uid("pay"),
         date,
-        dealerId,
+        effectiveDealerId,
         purchaseId,
         paid,
         mode,
@@ -650,10 +660,10 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
 
     // Dealer Ledger Updates:
     // 1. Credit entry: Bill amount increases payable to Dealer
-    recordSupplierLedger(db, dealerId, "PURCHASE", purchaseId, 0, total, `Purchase Invoice ${invoiceNo} (${purchaseType})`);
+    recordSupplierLedger(db, effectiveDealerId, "PURCHASE", purchaseId, 0, total, `Purchase Invoice ${invoiceNo} (${purchaseType})`);
     // 2. Debit entry: Paid amount reduces payable
     if (paid > 0) {
-      recordSupplierLedger(db, dealerId, "PAYMENT", purchaseId, paid, 0, `Payment for invoice ${invoiceNo}`, resolvedAccountId, mode);
+      recordSupplierLedger(db, effectiveDealerId, "PAYMENT", purchaseId, paid, 0, `Payment for invoice ${invoiceNo}`, resolvedAccountId, mode);
     }
 
     // Log Audit
@@ -674,8 +684,8 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       invoiceNo,
       purchaseType,
       date,
-      supplierId: dealerId,
-      dealerId,
+      supplierId: effectiveDealerId,
+      dealerId: effectiveDealerId,
       items: processedItems,
       discount,
       subtotal: taxableValue,

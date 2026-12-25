@@ -812,16 +812,16 @@ export function FastPurchaseEntry({
   const handleSavePurchase = async (forceAllowDuplicate = false) => {
     setErrorMessage("");
 
-    if (!selectedDealerId) {
-      setErrorMessage("Please select a Dealer / Supplier.");
-      return;
-    }
-
     // Auto-generate invoice number if empty
     let finalInvoiceNo = invoiceNo.trim();
     if (!finalInvoiceNo) {
       finalInvoiceNo = `PUR-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`;
       setInvoiceNo(finalInvoiceNo);
+    }
+
+    if (!selectedDealerId && !finalInvoiceNo.startsWith("NO-BILL-")) {
+      setErrorMessage("Please select a Dealer / Supplier.");
+      return;
     }
 
     if (items.length === 0) {
@@ -1237,7 +1237,10 @@ export function FastPurchaseEntry({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => setInvoiceNo(`NO-BILL-${Date.now().toString().slice(-4)}`)}
+                onClick={() => {
+                  setInvoiceNo(`NO-BILL-${Date.now().toString().slice(-4)}`);
+                  setSelectedDealerId("");
+                }}
                 title="Add IMEIs / stock without a dealer bill"
                 className="h-9 px-2 text-[10.5px] whitespace-nowrap text-amber-700 border-amber-300 hover:bg-amber-50"
               >

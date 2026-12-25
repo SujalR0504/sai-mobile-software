@@ -116,6 +116,46 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
   }
 
 
+  // Update / Complete Pending Purchase Details without duplicating stock
+  const purchaseUpdateMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
+  if (purchaseUpdateMatch && method === "PATCH") {
+    const purchaseId = purchaseUpdateMatch[1]!;
+    try {
+      const body = await request.json();
+      const existing = db.prepare("SELECT * FROM purchases WHERE id = ?").get(purchaseId) as any;
+      if (!existing) {
+        return errorResponse("Purchase not found", 404, "NOT_FOUND");
+      }
+
+      const nextInvoiceNo = body.invoiceNo !== undefined ? String(body.invoiceNo).trim() : existing.invoice_no;
+      const nextDate = body.date !== undefined ? String(body.date).trim() : existing.date;
+      const nextSupplierId = body.supplierId !== undefined && body.supplierId ? String(body.supplierId) : existing.supplier_id;
+      const nextTotal = body.total !== undefined ? Number(body.total) : existing.total;
+      const nextSubtotal = body.subtotal !== undefined ? Number(body.subtotal) : nextTotal;
+      const nextDue = Math.max(0, nextTotal - Number(existing.paid || 0));
+      const nextNotes = body.notes !== undefined ? String(body.notes) : existing.other_references;
+
+      db.prepare(`
+        UPDATE purchases
+        SET invoice_no = ?, date = ?, supplier_id = ?, subtotal = ?, taxable_value = ?, total = ?, due_amount = ?, other_references = ?
+        WHERE id = ?
+      `).run(nextInvoiceNo, nextDate, nextSupplierId, nextSubtotal, nextSubtotal, nextTotal, nextDue, nextNotes, purchaseId);
+
+      // Also update unit supplier_id & buy_price if provided
+      if (nextSupplierId && nextSupplierId !== "sup_none") {
+        db.prepare("UPDATE units SET supplier_id = ? WHERE purchase_id = ?").run(nextSupplierId, purchaseId);
+      }
+      if (body.unitRate !== undefined && Number(body.unitRate) > 0) {
+        db.prepare("UPDATE units SET buy_price = ? WHERE purchase_id = ?").run(Number(body.unitRate), purchaseId);
+        db.prepare("UPDATE purchase_items SET price = ? WHERE purchase_id = ?").run(Number(body.unitRate), purchaseId);
+      }
+
+      return jsonResponse({ ok: true, id: purchaseId, invoiceNo: nextInvoiceNo });
+    } catch (error: any) {
+      return errorResponse(error.message || "Failed to update purchase", 400, "PURCHASE_UPDATE_FAILED");
+    }
+  }
+
   // Correct IMEI on an existing purchase unit without changing stock or sale state.
   const purchaseUnitImeiMatch = pathname.match(
     /^\/api\/purchases\/([^/]+)\/units\/([^/]+)\/imei$/

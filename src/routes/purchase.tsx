@@ -31,6 +31,7 @@ import { InvoiceModal } from "@/components/invoice/InvoiceModal";
 import { purchaseToInvoiceProps, debitNoteToInvoiceProps } from "@/components/invoice/invoiceAdapters";
 import { FastPurchaseEntry } from "@/components/purchase/FastPurchaseEntry";
 import { PurchaseDeleteModal } from "@/components/purchase/PurchaseDeleteModal";
+import { QuickStockEntryModal } from "@/components/purchase/QuickStockEntryModal";
 
 export const Route = createFileRoute("/purchase")({
   head: () => ({
@@ -55,9 +56,18 @@ export function PurchasePage() {
   const canEditPurchase = ["ADMIN", "OWNER"].includes(
     String(currentUser?.role || "").toUpperCase()
   );
-  const [activeTab, setActiveTab] = useState<"BILLS" | "NEW_PURCHASE" | "DEBIT_NOTES">("NEW_PURCHASE");
+  const [activeTab, setActiveTab] = useState<"BILLS" | "PENDING_BILLS" | "NEW_PURCHASE" | "DEBIT_NOTES">("NEW_PURCHASE");
+  const [quickStockModalOpen, setQuickStockModalOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedBill, setSelectedBill] = useState<Purchase | null>(null);
+  const [addBillModalPurchase, setAddBillModalPurchase] = useState<Purchase | null>(null);
+  const [newBillInvoiceNo, setNewBillInvoiceNo] = useState("");
+  const [newBillDate, setNewBillDate] = useState(todayISO());
+  const [newBillDealerId, setNewBillDealerId] = useState("");
+  const [newBillRate, setNewBillRate] = useState("");
+  const [newBillNotes, setNewBillNotes] = useState("");
+  const [newBillFileName, setNewBillFileName] = useState("");
+  const [isUpdatingBill, setIsUpdatingBill] = useState(false);
   const [purchaseToDelete, setPurchaseToDelete] = useState<Purchase | null>(null);
   const [selectedPurchaseInvoice, setSelectedPurchaseInvoice] = useState<Purchase | null>(null);
   const [selectedDebitNoteInvoice, setSelectedDebitNoteInvoice] = useState<DebitNote | null>(null);
@@ -255,6 +265,19 @@ export function PurchasePage() {
               + New Purchase Bill
             </Button>
             <Button
+              variant="outline"
+              className="border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100 font-semibold"
+              onClick={() => setQuickStockModalOpen(true)}
+            >
+              + Quick Stock Entry – Bill Pending
+            </Button>
+            <Button
+              variant={activeTab === "PENDING_BILLS" ? "primary" : "outline"}
+              onClick={() => setActiveTab("PENDING_BILLS")}
+            >
+              Pending Purchase Bills ({db.purchases.filter((p) => p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0).length})
+            </Button>
+            <Button
               variant={activeTab === "BILLS" ? "primary" : "outline"}
               onClick={() => setActiveTab("BILLS")}
             >
@@ -313,12 +336,16 @@ export function PurchasePage() {
       )}
 
 
-      {/* TAB 2: PURCHASE BILLS HISTORY */}
-      {activeTab === "BILLS" && (
+      {/* TAB 2: PURCHASE BILLS HISTORY & PENDING BILLS */}
+      {(activeTab === "BILLS" || activeTab === "PENDING_BILLS") && (
         <Card>
           <CardHead
-            title="Dealer Purchase Bills"
-            sub={`${filteredPurchases.length} total dealer bills recorded.`}
+            title={activeTab === "PENDING_BILLS" ? "Pending Purchase Bills" : "Dealer Purchase Bills"}
+            sub={
+              activeTab === "PENDING_BILLS"
+                ? "Stock added without dealer, rate, or bill. Click 'Complete Purchase Details' when the bill arrives."
+                : `${filteredPurchases.length} total dealer bills recorded.`
+            }
             right={
               <Input
                 placeholder="Search invoice or dealer..."
@@ -348,14 +375,30 @@ export function PurchasePage() {
                 "Actions",
               ]}
             >
-              {filteredPurchases.map((p) => {
+              {(activeTab === "PENDING_BILLS"
+                ? filteredPurchases.filter(
+                    (p) => p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0
+                  )
+                : filteredPurchases
+              ).map((p) => {
                 const dealer = dealerMap.get(p.supplierId || p.dealerId || "");
                 const due = p.dueAmount !== undefined ? p.dueAmount : Math.max(0, p.total - p.paid);
 
                 return (
                   <Row key={p.id}>
                     <Td mono className="font-semibold text-primary">
-                      {p.invoiceNo}
+                      <div>{p.invoiceNo}</div>
+                      <div className="flex flex-wrap gap-1 mt-0.5">
+                        {p.invoiceNo.startsWith("NO-BILL-") && (
+                          <Badge tone="warning" className="text-[9px]">BILL PENDING</Badge>
+                        )}
+                        {(p.supplierId === "sup_none" || !p.supplierId) && (
+                          <Badge tone="danger" className="text-[9px]">DEALER PENDING</Badge>
+                        )}
+                        {p.total === 0 && (
+                          <Badge tone="info" className="text-[9px]">RATE PENDING</Badge>
+                        )}
+                      </div>
                     </Td>
                     <Td>{p.date}</Td>
                     <Td>
@@ -364,7 +407,7 @@ export function PurchasePage() {
                       </Badge>
                     </Td>
                     <Td>
-                      <div className="font-semibold">{dealer?.name || "Unknown"}</div>
+                      <div className="font-semibold">{dealer?.name || "No Dealer"}</div>
                       <div className="text-[10.5px] text-muted-foreground font-mono">{dealer?.gstin}</div>
                     </Td>
                     <Td>
@@ -408,6 +451,24 @@ export function PurchasePage() {
                     </Td>
                     <Td>
                       <div className="flex items-center gap-1.5">
+                        {(p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100 font-medium"
+                            onClick={() => {
+                              setAddBillModalPurchase(p);
+                              setNewBillInvoiceNo(p.invoiceNo.startsWith("NO-BILL-") ? "" : p.invoiceNo);
+                              setNewBillDate(p.date || todayISO());
+                              setNewBillDealerId(p.supplierId && p.supplierId !== "sup_none" ? p.supplierId : "");
+                              setNewBillRate(p.total > 0 ? String(p.total) : "");
+                              setNewBillNotes("");
+                              setNewBillFileName("");
+                            }}
+                          >
+                            Complete Purchase Details
+                          </Button>
+                        )}
                         {due > 0 && (
                           <Button
                             size="sm"
@@ -985,6 +1046,118 @@ export function PurchasePage() {
           {...debitNoteToInvoiceProps(selectedDebitNoteInvoice, db)}
         />
       )}
+
+      {/* Complete Purchase Details Modal */}
+      <Modal
+        open={Boolean(addBillModalPurchase)}
+        onClose={() => setAddBillModalPurchase(null)}
+        title={`Complete Purchase Details — ${addBillModalPurchase?.invoiceNo || ""}`}
+        wide
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!addBillModalPurchase || isUpdatingBill) return;
+            setIsUpdatingBill(true);
+            try {
+              const totalQty = addBillModalPurchase.items.reduce((s, i) => s + i.qty, 0) || 1;
+              const parsedRate = Number(newBillRate) || 0;
+              const res = await fetch(`/api/purchases/${addBillModalPurchase.id}`, {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  invoiceNo: newBillInvoiceNo.trim() || addBillModalPurchase.invoiceNo,
+                  date: newBillDate,
+                  supplierId: newBillDealerId || undefined,
+                  total: parsedRate > 0 ? parsedRate * totalQty : undefined,
+                  unitRate: parsedRate > 0 ? parsedRate : undefined,
+                  notes: [newBillNotes.trim(), newBillFileName ? `Bill File: ${newBillFileName}` : ""]
+                    .filter(Boolean)
+                    .join(" | "),
+                }),
+              });
+              if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.error || "Failed to update purchase details");
+              }
+              await refreshFromBackend();
+              setAddBillModalPurchase(null);
+            } catch (err: any) {
+              alert(err?.message || "Failed to update purchase details");
+            } finally {
+              setIsUpdatingBill(false);
+            }
+          }}
+          className="space-y-4"
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Select Dealer Name">
+              <Select value={newBillDealerId} onChange={(e) => setNewBillDealerId(e.target.value)}>
+                <option value="">-- Choose Dealer --</option>
+                {db.suppliers
+                  .filter((s) => s.id !== "sup_none")
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <Field label="Purchase Rate (₹ per unit)">
+              <Input
+                type="number"
+                min="0"
+                value={newBillRate}
+                onChange={(e) => setNewBillRate(e.target.value)}
+                placeholder="Enter purchase rate"
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field label="Bill / Invoice Number">
+              <Input
+                value={newBillInvoiceNo}
+                onChange={(e) => setNewBillInvoiceNo(e.target.value)}
+                placeholder="e.g. INV-2026-101"
+              />
+            </Field>
+            <Field label="Bill Date">
+              <Input
+                type="date"
+                value={newBillDate}
+                onChange={(e) => setNewBillDate(e.target.value)}
+              />
+            </Field>
+            <Field label="Upload Purchase Bill (PDF/Img)">
+              <Input
+                type="file"
+                accept=".pdf,image/*"
+                onChange={(e) => setNewBillFileName(e.target.files?.[0]?.name || "")}
+              />
+            </Field>
+          </div>
+          <Field label="Notes">
+            <Input
+              value={newBillNotes}
+              onChange={(e) => setNewBillNotes(e.target.value)}
+              placeholder="Update notes..."
+            />
+          </Field>
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="ghost" onClick={() => setAddBillModalPurchase(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={isUpdatingBill}>
+              {isUpdatingBill ? "Saving..." : "Complete Purchase Details"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <QuickStockEntryModal
+        open={quickStockModalOpen}
+        onClose={() => setQuickStockModalOpen(false)}
+      />
     </div>
   );
 }
