@@ -305,6 +305,9 @@ export function recordSaleReturn(db: DatabaseSync, input: RecordSaleReturnInput)
 export function recordPurchaseReturn(db: DatabaseSync, input: RecordPurchaseReturnInput): ReturnDoc {
   const purchase = db.prepare("SELECT * FROM purchases WHERE id = ? OR invoice_no = ?").get(input.purchaseId, input.purchaseId) as any;
   if (!purchase) throw new Error(`Purchase invoice ${input.purchaseId} not found`);
+  if (purchase.details_status === "PENDING") {
+    throw new Error("Complete the purchase details before returning this stock to the dealer");
+  }
   input.purchaseId = purchase.id;
 
   let supplierId = purchase.supplier_id;

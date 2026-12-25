@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { Button, Field, Input, Modal, Select } from "@/components/ui";
 import { todayISO } from "@/lib/format";
+import { BILL_ACCEPT, purchaseErrorMessage, readBillFile } from "@/lib/purchaseBill";
 import { useStore } from "@/lib/store";
+import { productsApi } from "@/services/api";
+
+const MAX_TRACKED_QTY = 50;
 
 interface QuickStockEntryModalProps {
   open: boolean;
@@ -10,128 +14,143 @@ interface QuickStockEntryModalProps {
 }
 
 export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEntryModalProps) {
-  const { db, addProduct, recordPurchase, refreshFromBackend } = useStore();
+  const { db, recordPurchase, refreshFromBackend } = useStore();
   const [selectedProductId, setSelectedProductId] = useState<string>("__new__");
   const [category, setCategory] = useState("Mobile");
   const [subcategory, setSubcategory] = useState("Smartphone");
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
   const [variant, setVariant] = useState("");
-  const [imei1, setImei1] = useState("");
-  const [imei2, setImei2] = useState("");
+  const [imeiRows, setImeiRows] = useState<Array<{ imei1: string; imei2: string }>>([]);
   const [qty, setQty] = useState("1");
   const [entryDate, setEntryDate] = useState(todayISO());
   const [dealerId, setDealerId] = useState("");
   const [purchaseRate, setPurchaseRate] = useState("");
-  const [billFileName, setBillFileName] = useState("");
+  const [billFile, setBillFile] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const isMobile = category.toLowerCase().includes("mobile") || category.toLowerCase().includes("phone");
+  const isNew = selectedProductId === "__new__";
+  const existingProduct = db.products.find((p) => p.id === selectedProductId);
+  // Existing products keep their own tracking mode; the server applies the same rule.
+  const isTracked = isNew ? /mobile|phone/i.test(category) : Boolean(existingProduct?.tracked);
+  const numQty = Number(qty);
+  const visibleRows = isTracked && Number.isInteger(numQty) ? Math.min(Math.max(numQty, 0), MAX_TRACKED_QTY) : 0;
+  const rows = Array.from({ length: visibleRows }, (_, i) => imeiRows[i] ?? { imei1: "", imei2: "" });
+
+  const setImei = (index: number, patch: Partial<{ imei1: string; imei2: string }>) =>
+    setImeiRows((current) => {
+      const next = Array.from(
+        { length: Math.max(current.length, index + 1) },
+        (_, i) => current[i] ?? { imei1: "", imei2: "" }
+      );
+      next[index] = { ...next[index]!, ...patch };
+      return next;
+    });
 
   const handleProductSelect = (prodId: string) => {
     setSelectedProductId(prodId);
-    if (prodId !== "__new__") {
-      const p = db.products.find((x) => x.id === prodId);
-      if (p) {
-        setCategory(p.category || "Mobile");
-        setBrand(p.brand || "");
-        setModel(p.name || "");
-        setVariant(p.variant || p.ramRom || "");
-        if (p.buyPrice && !purchaseRate) setPurchaseRate(String(p.buyPrice));
+    const p = db.products.find((x) => x.id === prodId);
+    if (p) {
+      setCategory(p.category || "Mobile");
+      setBrand(p.brand || "");
+      setModel(p.name || "");
+      setVariant(p.variant || "");
+    }
+  };
+
+  const validate = (): string => {
+    if (!Number.isInteger(numQty) || numQty < 1) return "Quantity must be a positive whole number.";
+    if (!isTracked) return "";
+    if (numQty > MAX_TRACKED_QTY) return `Add at most ${MAX_TRACKED_QTY} phones in one entry.`;
+
+    const seen = new Set<string>();
+    for (const [index, row] of rows.entries()) {
+      const primary = row.imei1.trim();
+      const secondary = row.imei2.trim();
+      if (!primary) return `IMEI 1 is required for phone ${index + 1}.`;
+      for (const imei of [primary, secondary].filter(Boolean)) {
+        if (!/^\d{14,16}$/.test(imei) && imei.length < 8) return `IMEI ${imei} is not valid.`;
+        if (seen.has(imei)) return `IMEI ${imei} is entered more than once.`;
+        if (db.units.some((u) => u.imei1 === imei || u.imei2 === imei)) {
+          return `IMEI ${imei} already exists in inventory.`;
+        }
+        seen.add(imei);
       }
     }
+    return "";
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
-    const numQty = Math.max(1, Number(qty) || 1);
-
-    if (isMobile && !imei1.trim()) {
-      setError("IMEI 1 is required for mobile phones.");
-      return;
-    }
-
-    if (imei1.trim()) {
-      const duplicate = db.units.find((u) => u.imei1 === imei1.trim() || u.imei2 === imei1.trim());
-      if (duplicate) {
-        setError(`IMEI ${imei1.trim()} already exists in inventory.`);
-        return;
-      }
-    }
+    if (isSaving) return;
+    const problem = validate();
+    setError(problem);
+    if (problem) return;
 
     setIsSaving(true);
     try {
+      const attachments = billFile ? [await readBillFile(billFile)] : [];
+      const rate = Number(purchaseRate) || 0;
+
       let productId = selectedProductId;
-      let productName = model.trim();
-      if (productId === "__new__") {
-        if (!productName) {
-          setError("Product Model is required.");
-          setIsSaving(false);
-          return;
-        }
-        const fullName = [brand.trim(), productName, variant.trim()].filter(Boolean).join(" ");
-        const created = await addProduct({
-          name: fullName,
+      let productName = existingProduct?.name || model.trim();
+      if (isNew) {
+        // Wait for the product to be saved: the stock entry refers to it.
+        const created = await productsApi.addProduct({
+          name: [brand.trim(), model.trim(), variant.trim()].filter(Boolean).join(" "),
           brand: brand.trim() || "Generic",
           category: category.trim() || "Mobile",
-          model: productName,
-          variant: variant.trim() || undefined,
-          buyPrice: Number(purchaseRate) || 0,
-          sellPrice: Number(purchaseRate) || 0,
-          gstRate: 18,
+          model: model.trim(),
+          ...(variant.trim() ? { variant: variant.trim() } : {}),
+          tracked: isTracked,
+          mrp: rate,
+          purchasePrice: rate,
+          sellingPrice: rate,
+          gst: 18,
+          warrantyMonths: 12,
+          reorderLevel: 2,
           qty: 0,
-          isImeiTracked: isMobile || Boolean(imei1.trim()),
         });
         productId = created.id;
         productName = created.name;
-      } else {
-        const existing = db.products.find((p) => p.id === productId);
-        productName = existing?.name || productName;
       }
 
-      const rate = Number(purchaseRate) || 0;
-      const imeisList: string[] = [];
-      if (imei1.trim()) imeisList.push(imei1.trim());
+      const imeis = rows.map((row) => row.imei1.trim());
+      try {
+        await recordPurchase({
+          entryType: "QUICK_STOCK",
+          dealerId,
+          supplierId: dealerId,
+          date: entryDate,
+          purchaseType: "NON_GST",
+          rateMode: "INCLUSIVE",
+          items: [{ productId, name: productName, qty: numQty, price: rate, gstRate: 0, imeis }],
+          imeis: isTracked ? { [productId]: imeis } : {},
+          secondaryImeis: Object.fromEntries(
+            rows.filter((row) => row.imei2.trim()).map((row) => [row.imei1.trim(), row.imei2.trim()])
+          ),
+          paid: 0,
+          mode: "Credit",
+          otherReferences: [notes.trim(), subcategory.trim() ? `Subcategory: ${subcategory.trim()}` : ""]
+            .filter(Boolean)
+            .join(" | "),
+          attachments,
+        } as any);
+      } catch (err) {
+        if (isNew) {
+          // The product exists now, so a retry must reuse it instead of adding it again.
+          await refreshFromBackend();
+          setSelectedProductId(productId);
+        }
+        throw err;
+      }
 
-      const invoiceNo = `NO-BILL-${Date.now().toString().slice(-4)}`;
-      await recordPurchase({
-        dealerId: dealerId || "",
-        supplierId: dealerId || "",
-        invoiceNo,
-        date: entryDate,
-        purchaseType: "NON_GST",
-        rateMode: "INCLUSIVE",
-        items: [
-          {
-            productId,
-            name: productName,
-            qty: numQty,
-            price: rate,
-            gstRate: 0,
-            imeis: imeisList,
-          },
-        ],
-        imeis: imeisList.length > 0 ? { [productId]: imeisList } : {},
-        paid: 0,
-        mode: "Credit",
-        otherReferences: [
-          notes.trim(),
-          billFileName ? `Bill File: ${billFileName}` : "",
-          imei2.trim() ? `IMEI2: ${imei2.trim()}` : "",
-          subcategory.trim() ? `Subcategory: ${subcategory.trim()}` : "",
-        ]
-          .filter(Boolean)
-          .join(" | "),
-      } as any);
-
-      await refreshFromBackend();
       onSuccess?.();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || "Failed to save quick stock entry");
+    } catch (err) {
+      setError(purchaseErrorMessage(err, "Failed to save quick stock entry"));
     } finally {
       setIsSaving(false);
     }
@@ -181,13 +200,18 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
           </Field>
         </div>
 
+        {rows.map((row, index) => (
+          <div key={index} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={`Phone ${index + 1} – IMEI 1 *`}>
+              <Input value={row.imei1} onChange={(e) => setImei(index, { imei1: e.target.value })} placeholder="15-digit IMEI 1" required />
+            </Field>
+            <Field label={`Phone ${index + 1} – IMEI 2 (Optional)`}>
+              <Input value={row.imei2} onChange={(e) => setImei(index, { imei2: e.target.value })} placeholder="15-digit IMEI 2" />
+            </Field>
+          </div>
+        ))}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label={isMobile ? "IMEI 1 (Required for Mobile) *" : "IMEI 1 (Optional)"}>
-            <Input value={imei1} onChange={(e) => setImei1(e.target.value)} placeholder="15-digit IMEI 1" required={isMobile} />
-          </Field>
-          <Field label="IMEI 2 (Optional)">
-            <Input value={imei2} onChange={(e) => setImei2(e.target.value)} placeholder="15-digit IMEI 2" />
-          </Field>
           <Field label="Entry Date *">
             <Input type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required />
           </Field>
@@ -209,11 +233,11 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
           <Field label="Purchase Rate ₹ (Optional)">
             <Input type="number" min="0" value={purchaseRate} onChange={(e) => setPurchaseRate(e.target.value)} placeholder="Rate Pending" />
           </Field>
-          <Field label="Purchase Bill Upload (Optional)">
+          <Field label="Purchase Bill (Optional, max 1 MB)">
             <Input
               type="file"
-              accept=".pdf,image/*"
-              onChange={(e) => setBillFileName(e.target.files?.[0]?.name || "")}
+              accept={BILL_ACCEPT}
+              onChange={(e) => setBillFile(e.target.files?.[0] ?? null)}
             />
           </Field>
         </div>

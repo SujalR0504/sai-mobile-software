@@ -27,6 +27,9 @@ export function updatePurchase(
   ).get(id) as any;
 
   if (!purchase) throw new Error("Purchase not found.");
+  if (purchase.details_status === "PENDING") {
+    throw new Error("Complete the pending purchase details before editing this purchase.");
+  }
 
   db.exec("BEGIN IMMEDIATE");
 
@@ -280,6 +283,9 @@ export function updatePurchase(
           : discountedTotal) * 100
       ) / 100;
       const rate = taxable / qty;
+      if (!(rate > 0) || imeiRates.some((r: any) => r.purchaseRate !== undefined && !(Number(r.purchaseRate) > 0))) {
+        throw new Error(`${product.name}: purchase rate must be greater than zero.`);
+      }
       const rateIncludingTax = rateMode === "INCLUSIVE"
         ? enteredTotal / qty
         : rate * (1 + gstRate / 100);
@@ -500,6 +506,11 @@ export function updatePurchase(
           ) AS avg
           FROM units
           WHERE product_id = ? AND status = 'available'
+            AND NOT EXISTS (
+              SELECT 1 FROM purchases pp
+              WHERE pp.id = units.purchase_id AND pp.details_status = 'PENDING'
+                AND units.cost_price <= 0 AND units.purchase_price <= 0
+            )
         `).get(productId) as any;
 
         if (avg.avg !== null && avg.avg !== undefined) {

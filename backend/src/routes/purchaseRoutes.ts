@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import {
   deletePurchaseAttachment,
   getPurchaseAttachments,
@@ -16,17 +17,44 @@ import {
 } from "../services/purchaseService";
 import { errorResponse, jsonResponse, type RouteContext } from "./types";
 import { updatePurchase } from "../services/purchaseEditService";
-import { getSessionUser } from "../services/sessionService";
+import { getSessionUser, type SessionUser } from "../services/sessionService";
 import { correctPurchaseUnitIMEI } from "../services/imeiService";
+import { MAX_PURCHASE_REQUEST_BYTES, validatePurchaseAttachment, validatePurchaseAttachments } from "../services/attachmentValidation";
+import { logAudit } from "../services/auditService";
+import { HttpError } from "../services/httpError";
+import { checkPermission } from "../services/permissionService";
+import { completePendingPurchase } from "../services/purchaseCompletionService";
+
+/** Returns the session user, or throws 401/403 when they lack the permission. */
+function authorize(db: DatabaseSync, request: Request, module: string, action: string): SessionUser {
+  const user = getSessionUser(db, request);
+  if (!user) throw new HttpError("Authentication required", 401, "UNAUTHORIZED");
+  if (!checkPermission(db, user.id, module, action)) {
+    throw new HttpError(`You do not have permission for this action (${module}: ${action}).`, 403, "FORBIDDEN");
+  }
+  return user;
+}
+
+function requirePurchase(db: DatabaseSync, id: string): void {
+  if (!db.prepare("SELECT 1 FROM purchases WHERE id = ?").get(id)) {
+    throw new HttpError("Purchase not found", 404, "NOT_FOUND");
+  }
+}
 
 export async function purchaseRoutes({ request, url, pathname, method, db }: RouteContext): Promise<Response | null> {
+  if (pathname.startsWith("/api/purchases") && Number(request.headers.get("content-length")) > MAX_PURCHASE_REQUEST_BYTES) {
+    throw new HttpError("The request is too large. Each bill file can be up to 1 MB.", 413, "REQUEST_TOO_LARGE");
+  }
+
   // Next Invoice No
   if (pathname === "/api/purchases/next-invoice-no" && method === "GET") {
+    authorize(db, request, "Purchases", "VIEW");
     return jsonResponse({ invoiceNo: generatePurchaseInvoiceNo(db) });
   }
 
   // Check Duplicate Invoice
   if (pathname === "/api/purchases/check-duplicate" && method === "GET") {
+    authorize(db, request, "Purchases", "VIEW");
     const dealerId = url.searchParams.get("dealerId") || url.searchParams.get("supplierId");
     const invoiceNo = url.searchParams.get("invoiceNo");
     if (!dealerId || !invoiceNo) {
@@ -40,16 +68,23 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
 
   // Invoice Extraction
   if (pathname === "/api/purchases/extract-invoice" && method === "POST") {
+    authorize(db, request, "Purchases", "CREATE");
     const body = await request.json();
+    if (body?.base64) validatePurchaseAttachment({ fileName: body.fileName, fileData: body.base64 });
     return jsonResponse(extractInvoiceData(db, body));
   }
 
   // Purchases list and record purchase
   if (pathname === "/api/purchases") {
-    if (method === "GET") return jsonResponse(getPurchases(db));
+    if (method === "GET") {
+      authorize(db, request, "Purchases", "VIEW");
+      return jsonResponse(getPurchases(db));
+    }
     if (method === "POST") {
+      const user = authorize(db, request, "Purchases", "CREATE");
       const body = await request.json();
-      return jsonResponse(recordPurchase(db, body), 201);
+      const attachments = validatePurchaseAttachments(body?.attachments);
+      return jsonResponse(recordPurchase(db, { ...body, attachments, user: user.name }), 201);
     }
   }
 
@@ -58,28 +93,53 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
   if (purchaseAttachmentsMatch) {
     const purchaseId = purchaseAttachmentsMatch[1]!;
     if (method === "GET") {
+      authorize(db, request, "Purchases", "VIEW");
+      requirePurchase(db, purchaseId);
       return jsonResponse(getPurchaseAttachments(db, purchaseId));
     }
     if (method === "POST") {
-      const body = await request.json();
+      const user = authorize(db, request, "Purchases", "CREATE");
+      requirePurchase(db, purchaseId);
+      const attachment = validatePurchaseAttachment(await request.json());
       const attId = uid("att");
       savePurchaseAttachment(db, {
+        ...attachment,
         id: attId,
         purchaseId,
-        fileName: body.fileName || "attachment",
-        fileType: body.fileType || "application/octet-stream",
-        fileSize: body.fileSize || 0,
-        fileData: body.fileData || "",
         createdAt: new Date().toISOString(),
+      });
+      logAudit(db, {
+        userId: user.id,
+        userName: user.name,
+        action: "PURCHASE_ATTACHMENT_CREATE",
+        module: "PURCHASES",
+        recordId: purchaseId,
+        newValue: { attachmentId: attId, fileName: attachment.fileName, fileSize: attachment.fileSize },
       });
       return jsonResponse({ success: true, id: attId }, 201);
     }
   }
 
-  const attachmentDeleteMatch = pathname.match(/^\/api\/purchases\/attachments\/([^/]+)$/);
+  // DELETE /api/purchases/:purchaseId/attachments/:id, or /api/purchases/attachments/:id
+  const attachmentDeleteMatch = pathname.match(/^\/api\/purchases\/(?:([^/]+)\/)?attachments\/([^/]+)$/);
   if (attachmentDeleteMatch && method === "DELETE") {
-    const id = attachmentDeleteMatch[1]!;
+    const user = authorize(db, request, "Purchases", "DELETE");
+    const id = attachmentDeleteMatch[2]!;
+    const attachment = db.prepare(
+      "SELECT purchase_id, file_name, file_size FROM purchase_attachments WHERE id = ?"
+    ).get(id) as any;
+    if (!attachment || (attachmentDeleteMatch[1] && attachment.purchase_id !== attachmentDeleteMatch[1])) {
+      return errorResponse("Attachment not found", 404, "NOT_FOUND");
+    }
     deletePurchaseAttachment(db, id);
+    logAudit(db, {
+      userId: user.id,
+      userName: user.name,
+      action: "PURCHASE_ATTACHMENT_DELETE",
+      module: "PURCHASES",
+      recordId: attachment.purchase_id,
+      oldValue: { attachmentId: id, fileName: attachment.file_name, fileSize: attachment.file_size },
+    });
     return jsonResponse({ success: true, id });
   }
 
@@ -88,9 +148,14 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
   if (purchasePaymentsMatch) {
     const purchaseId = purchasePaymentsMatch[1]!;
     if (method === "GET") {
+      authorize(db, request, "Purchases", "VIEW");
+      requirePurchase(db, purchaseId);
       return jsonResponse(getPurchasePayments(db, purchaseId));
     }
     if (method === "POST") {
+      authorize(db, request, "Purchases", "VIEW");
+      const user = authorize(db, request, "Payments", "CREATE");
+      requirePurchase(db, purchaseId);
       const body = await request.json();
       const result = recordPurchasePayment(db, {
         purchaseId,
@@ -102,7 +167,7 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
         chequeNo: body.chequeNo,
         bankName: body.bankName,
         remarks: body.remarks || body.note,
-        user: body.user,
+        user: user.name,
       });
       return jsonResponse(result, 201);
     }
@@ -110,50 +175,23 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
 
   const purchasePaymentDeleteMatch = pathname.match(/^\/api\/purchases\/([^/]+)\/payments\/([^/]+)$/);
   if (purchasePaymentDeleteMatch && method === "DELETE") {
-    const paymentId = purchasePaymentDeleteMatch[2]!;
-    const result = deletePurchasePayment(db, paymentId);
-    return jsonResponse(result);
+    const user = authorize(db, request, "Payments", "DELETE");
+    const [, purchaseId, paymentId] = purchasePaymentDeleteMatch as unknown as [string, string, string];
+    requirePurchase(db, purchaseId);
+    return jsonResponse(deletePurchasePayment(db, paymentId, undefined, user.name, purchaseId));
   }
 
-
-  // Update / Complete Pending Purchase Details without duplicating stock
-  const purchaseUpdateMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
-  if (purchaseUpdateMatch && method === "PATCH") {
-    const purchaseId = purchaseUpdateMatch[1]!;
-    try {
-      const body = await request.json();
-      const existing = db.prepare("SELECT * FROM purchases WHERE id = ?").get(purchaseId) as any;
-      if (!existing) {
-        return errorResponse("Purchase not found", 404, "NOT_FOUND");
-      }
-
-      const nextInvoiceNo = body.invoiceNo !== undefined ? String(body.invoiceNo).trim() : existing.invoice_no;
-      const nextDate = body.date !== undefined ? String(body.date).trim() : existing.date;
-      const nextSupplierId = body.supplierId !== undefined && body.supplierId ? String(body.supplierId) : existing.supplier_id;
-      const nextTotal = body.total !== undefined ? Number(body.total) : existing.total;
-      const nextSubtotal = body.subtotal !== undefined ? Number(body.subtotal) : nextTotal;
-      const nextDue = Math.max(0, nextTotal - Number(existing.paid || 0));
-      const nextNotes = body.notes !== undefined ? String(body.notes) : existing.other_references;
-
-      db.prepare(`
-        UPDATE purchases
-        SET invoice_no = ?, date = ?, supplier_id = ?, subtotal = ?, taxable_value = ?, total = ?, due_amount = ?, other_references = ?
-        WHERE id = ?
-      `).run(nextInvoiceNo, nextDate, nextSupplierId, nextSubtotal, nextSubtotal, nextTotal, nextDue, nextNotes, purchaseId);
-
-      // Also update unit supplier_id & buy_price if provided
-      if (nextSupplierId && nextSupplierId !== "sup_none") {
-        db.prepare("UPDATE units SET supplier_id = ? WHERE purchase_id = ?").run(nextSupplierId, purchaseId);
-      }
-      if (body.unitRate !== undefined && Number(body.unitRate) > 0) {
-        db.prepare("UPDATE units SET buy_price = ? WHERE purchase_id = ?").run(Number(body.unitRate), purchaseId);
-        db.prepare("UPDATE purchase_items SET price = ? WHERE purchase_id = ?").run(Number(body.unitRate), purchaseId);
-      }
-
-      return jsonResponse({ ok: true, id: purchaseId, invoiceNo: nextInvoiceNo });
-    } catch (error: any) {
-      return errorResponse(error.message || "Failed to update purchase", 400, "PURCHASE_UPDATE_FAILED");
+  // Complete a pending Quick Stock purchase (OWNER / ADMIN only, enforced by the service too)
+  const purchaseCompleteMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
+  if (purchaseCompleteMatch && method === "PATCH") {
+    const user = getSessionUser(db, request);
+    if (!user) return errorResponse("Authentication required", 401, "UNAUTHORIZED");
+    if (!["OWNER", "ADMIN"].includes(user.role.toUpperCase())) {
+      return errorResponse("Only OWNER or ADMIN can complete pending purchases", 403, "FORBIDDEN");
     }
+    const body = await request.json();
+    const attachments = validatePurchaseAttachments(body?.attachments);
+    return jsonResponse(completePendingPurchase(db, purchaseCompleteMatch[1]!, { ...body, attachments }, user));
   }
 
   // Correct IMEI on an existing purchase unit without changing stock or sale state.
@@ -207,6 +245,7 @@ export async function purchaseRoutes({ request, url, pathname, method, db }: Rou
   // Single Purchase
   const purchaseMatch = pathname.match(/^\/api\/purchases\/([^/]+)$/);
   if (purchaseMatch && method === "GET") {
+    authorize(db, request, "Purchases", "VIEW");
     const id = purchaseMatch[1]!;
     const purchase = getPurchaseById(db, id);
     if (!purchase) return errorResponse("Purchase not found", 404, "NOT_FOUND");

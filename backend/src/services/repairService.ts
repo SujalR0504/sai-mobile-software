@@ -3,6 +3,7 @@ import { uid, todayISO } from "../../../shared/utils/format";
 import type { Repair, RepairPart, RepairStatus } from "../../../shared/types";
 import { logAudit } from "./auditService";
 import { recordCashbookEntry, recordCustomerLedger } from "./ledgerService";
+import { assertStockCostKnown } from "./pendingStockGuard";
 import { recordStockMovement } from "./stockMovementService";
 
 export interface CreateRepairInput {
@@ -143,6 +144,8 @@ export function useRepairPart(db: DatabaseSync, input: UseRepairPartInput): Repa
   if (!prod.tracked && prod.qty < input.qty) {
     throw new Error(`Insufficient stock for spare part '${prod.name}'. Current stock: ${prod.qty}`);
   }
+
+  assertStockCostKnown(db, { productId: input.productId, qty: input.qty });
 
   const id = uid("rpart");
   const now = new Date().toISOString();

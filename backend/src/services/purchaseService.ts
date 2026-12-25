@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { uid, todayISO } from "../../../shared/utils/format";
-import type { LineItem, PaymentMode, Purchase, PurchaseAttachment } from "../../../shared/types";
+import type { LineItem, PaymentEntry, PaymentMode, Purchase, PurchaseAttachment } from "../../../shared/types";
 import { getPurchases } from "../repositories/repository";
 import { logAudit } from "./auditService";
+import { validateIMEI } from "./imeiService";
 import { recordCashbookEntry, recordSupplierLedger } from "./ledgerService";
 import { recordStockMovement } from "./stockMovementService";
 import {
@@ -19,6 +20,9 @@ export interface PurchaseAttachmentInput {
 }
 
 export interface CreatePurchaseInput {
+  entryType?: "STANDARD" | "QUICK_STOCK";
+  /** Quick Stock only: second IMEI of a dual-SIM phone, keyed by its first IMEI. */
+  secondaryImeis?: Record<string, string>;
   purchaseType?: "GST" | "NON_GST";
   rateMode?: "INCLUSIVE" | "EXCLUSIVE";
   supplierId?: string;
@@ -66,7 +70,10 @@ export interface CreatePurchaseInput {
 
 export function generatePurchaseInvoiceNo(db: DatabaseSync): string {
   const currentYear = new Date().getFullYear();
-  const rows = db.prepare("SELECT invoice_no FROM purchases").all() as { invoice_no: string }[];
+  // Quick Stock placeholders are not part of the invoice number sequence.
+  const rows = db.prepare(
+    "SELECT invoice_no FROM purchases WHERE invoice_no NOT LIKE 'NO-BILL-%'"
+  ).all() as { invoice_no: string }[];
   const nums = rows
     .map((r) => Number(r.invoice_no.replace(/\D/g, "")))
     .filter((n) => !Number.isNaN(n));
@@ -79,8 +86,21 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     throw new Error("Purchase must contain at least one item");
   }
 
+  const isQuickStock = input.entryType === "QUICK_STOCK";
+  if (isQuickStock && Number(input.paid || 0) > 0) {
+    throw new Error("Quick Stock entries cannot record payment before completion");
+  }
+  if (isQuickStock) {
+    if (input.items.some((item) => !Number.isSafeInteger(Number(item.qty)) || Number(item.qty) < 1)) {
+      throw new Error("Quantity must be a positive whole number");
+    }
+    if (new Set(input.items.map((item) => item.productId)).size !== input.items.length) {
+      throw new Error("Each product can appear only once in a Quick Stock entry");
+    }
+  }
+
   const dealerId = input.dealerId || input.supplierId || "";
-  const isWithoutBill = Boolean(input.invoiceNo && input.invoiceNo.startsWith("NO-BILL-"));
+  const isWithoutBill = isQuickStock || Boolean(input.invoiceNo && input.invoiceNo.startsWith("NO-BILL-"));
   if (!dealerId && !isWithoutBill) {
     throw new Error("Dealer/Supplier ID is required");
   }
@@ -138,6 +158,26 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     }
   }
 
+  const secondaryImeis = new Map<string, string>();
+  if (isQuickStock) {
+    for (const [primary, value] of Object.entries(input.secondaryImeis || {})) {
+      const secondary = String(value || "").trim();
+      if (!secondary) continue;
+      if (!allSubmissionImeis.includes(primary.trim())) {
+        throw new Error(`IMEI 2 '${secondary}' does not belong to an IMEI in this entry.`);
+      }
+      if (allSubmissionImeis.includes(secondary) || [...secondaryImeis.values()].includes(secondary)) {
+        throw new Error(`Duplicate IMEI in entry: '${secondary}' appears more than once.`);
+      }
+      secondaryImeis.set(primary.trim(), secondary);
+    }
+    allSubmissionImeis.push(...secondaryImeis.values());
+    for (const imei of allSubmissionImeis) {
+      const check = validateIMEI(db, imei);
+      if (!check.valid) throw new Error(`${check.error} ('${imei}')`);
+    }
+  }
+
   // Check for duplicate IMEIs across existing units in the database
   for (const imei of allSubmissionImeis) {
     const existing = db.prepare("SELECT id, imei1, status FROM units WHERE imei1 = ? OR imei2 = ?").get(imei, imei) as any;
@@ -150,7 +190,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
   const imeiDetailsByProduct = input.imeiDetails || {};
 
   // Process 18-column line items
-  const processedItems: LineItem[] = input.items.map((rawItem) => {
+  const processedItems: Array<LineItem & { costKnown: boolean }> = input.items.map((rawItem) => {
     const prod = db.prepare("SELECT id, name, tracked, purchase_price, selling_price, gst, hsn FROM products WHERE id = ?").get(rawItem.productId) as any;
     if (!prod) {
       throw new Error(`Product '${rawItem.productId}' not found`);
@@ -163,6 +203,13 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       throw new Error(
         `Serialized product '${prod.name}' allows at most ${qty} IMEI(s), but received ${itemImeis.length}.`
       );
+    }
+
+    if (isQuickStock && prod.tracked && itemImeis.length !== qty) {
+      throw new Error(`'${prod.name}' needs exactly ${qty} IMEI(s), but received ${itemImeis.length}.`);
+    }
+    if (isQuickStock && !prod.tracked && itemImeis.length > 0) {
+      throw new Error(`'${prod.name}' is not IMEI tracked, so IMEIs cannot be saved for it.`);
     }
 
     const hsnSac = rawItem.hsnSac || prod.hsn || "85171300";
@@ -214,6 +261,14 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
     let igstAmount = 0;
     let totalAmount = 0;
     const discountPct = Math.max(0, rawItem.discountPct || 0);
+    const hasKnownCost = !isQuickStock || [
+      rawItem.rateExcludingTax,
+      rawItem.rateIncludingTax,
+      rawItem.costPrice,
+      rawItem.price,
+      ...suppliedImeiDetails.map((detail) => detail.purchaseRate),
+    ].some((value) => value !== undefined && value !== null &&
+      Number.isFinite(Number(value)) && Number(value) > 0);
 
     if (hasExplicitRateExcl) {
       rateExcludingTax = Math.round(rateExcludingTax! * 100) / 100;
@@ -244,7 +299,9 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       // Legacy input or rate inclusive input
       const unitCost = rawItem.rateIncludingTax !== undefined
         ? rawItem.rateIncludingTax
-        : (rawItem.costPrice || rawItem.price || prod.purchase_price || 0);
+        : isQuickStock
+          ? (rawItem.costPrice ?? rawItem.price ?? 0)
+          : (rawItem.costPrice || rawItem.price || 0);
 
       rateIncludingTax = Math.round(unitCost * 100) / 100;
       rateExcludingTax = gstRate > 0
@@ -334,6 +391,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       igstPct,
       igstAmount,
       totalAmount,
+      costKnown: hasKnownCost,
       imeis: itemImeis,
       ...(itemImeis[0] ? { imei: itemImeis[0] } : {}),
     };
@@ -356,17 +414,30 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
   const rawTotal = taxableValue + totalTax + otherCharges - tdsAmount + roundOff;
   const total = Math.max(0, Math.round(rawTotal * 100) / 100);
   const paid = Math.max(0, Math.min(total, input.paid || 0));
-  const dueAmount = Math.max(0, Math.round((total - paid) * 100) / 100);
+  // Nothing is owed on Quick Stock until its bill is completed.
+  const dueAmount = isQuickStock ? 0 : Math.max(0, Math.round((total - paid) * 100) / 100);
   const mode = input.mode || "Credit";
-  const initialStatus = dueAmount <= 0.01 ? "PAID" : paid > 0 ? "PARTIALLY PAID" : "UNPAID";
+  const initialStatus = isQuickStock ? "UNPAID" : dueAmount <= 0.01 ? "PAID" : paid > 0 ? "PARTIALLY PAID" : "UNPAID";
 
-  const invoiceNo = input.invoiceNo?.trim() || generatePurchaseInvoiceNo(db);
+  const invoiceNo = isQuickStock
+    ? `NO-BILL-${uid("q").slice(2).toUpperCase()}`
+    : input.invoiceNo?.trim() || generatePurchaseInvoiceNo(db);
   // Check duplicate invoice for this dealer
   const existingInv = db.prepare(
     "SELECT id, invoice_no FROM purchases WHERE supplier_id = ? AND LOWER(TRIM(invoice_no)) = LOWER(TRIM(?))"
   ).get(effectiveDealerId, invoiceNo) as any;
   if (existingInv && !input.allowDuplicate) {
     throw new Error(`Purchase invoice already exists for this dealer.`);
+  }
+
+  // Only a Quick Stock entry may be saved without a purchase cost.
+  if (!isQuickStock) {
+    for (const item of processedItems) {
+      const rates = (imeiDetailsByProduct[item.productId] || []).map((d) => Number(d.purchaseRate));
+      if (!(item.price > 0) || !(Number(item.taxableAmount) > 0) || rates.some((rate) => !(rate > 0))) {
+        throw new Error(`Purchase rate for '${item.name}' must be greater than zero.`);
+      }
+    }
   }
 
   const purchaseId = uid("pur");
@@ -443,6 +514,9 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       initialStatus
     );
 
+    db.prepare("UPDATE purchases SET details_status = ? WHERE id = ?")
+      .run(isQuickStock ? "PENDING" : "COMPLETED", purchaseId);
+
     const insertPurchaseItemStmt = db.prepare(`
       INSERT INTO purchase_items (
         id, purchase_id, product_id, name, qty, price, gst, cost_price,
@@ -459,15 +533,21 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
 
     const insertUnitStmt = db.prepare(`
       INSERT INTO units (
-        id, business_id, branch_id, product_id, imei1,
+        id, business_id, branch_id, product_id, imei1, imei2,
         purchase_price, cost_price, original_purchase_rate, selling_price, status, purchase_id
       )
-      VALUES (?, 'biz_default', 'branch_01', ?, ?, ?, ?, ?, ?, 'available', ?)
+      VALUES (?, 'biz_default', 'branch_01', ?, ?, ?, ?, ?, ?, ?, 'available', ?)
     `);
 
     const updateProductStmt = db.prepare(`
       UPDATE products
       SET qty = qty + ?, purchase_price = ?
+      WHERE id = ? AND tracked = 0
+    `);
+
+    const updateProductQtyOnlyStmt = db.prepare(`
+      UPDATE products
+      SET qty = qty + ?
       WHERE id = ? AND tracked = 0
     `);
 
@@ -523,11 +603,18 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
 
         const existingAvailable = db.prepare(`
           SELECT COALESCE(SUM(CASE
-            WHEN cost_price > 0 THEN cost_price
-            ELSE purchase_price
-          END), 0) AS total_cost, COUNT(*) AS unit_count
-          FROM units
-          WHERE product_id = ? AND status = 'available'
+            WHEN u.cost_price > 0 THEN u.cost_price
+            ELSE u.purchase_price
+          END), 0) AS total_cost,
+          COUNT(*) AS unit_count
+          FROM units u
+          LEFT JOIN purchases p ON p.id = u.purchase_id
+          WHERE u.product_id = ? AND u.status = 'available'
+            AND NOT (
+              p.details_status = 'PENDING'
+              AND COALESCE(u.cost_price, 0) <= 0
+              AND COALESCE(u.purchase_price, 0) <= 0
+            )
         `).get(item.productId) as { total_cost: number; unit_count: number };
 
         const incomingRates = Array.from({ length: item.qty }, (_, index) => {
@@ -536,13 +623,18 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
             (item.rateExcludingTax || item.price);
         });
 
-        const incomingTotal = incomingRates.reduce((sum, rate) => sum + rate, 0);
-        const totalUnits = existingAvailable.unit_count + incomingRates.length;
-        const weightedAverage = totalUnits > 0
-          ? Math.round(((existingAvailable.total_cost + incomingTotal) / totalUnits) * 100) / 100
-          : item.rateExcludingTax || item.price;
+        const knownIncomingRates = item.costKnown
+          ? incomingRates.filter((rate) => Number.isFinite(rate) && rate > 0)
+          : [];
+        const incomingTotal = knownIncomingRates.reduce((sum, rate) => sum + rate, 0);
+        const totalUnits = existingAvailable.unit_count + knownIncomingRates.length;
 
-        updateTrackedPriceStmt.run(weightedAverage, item.productId);
+        if (totalUnits > 0) {
+          const weightedAverage = Math.round(
+            ((existingAvailable.total_cost + incomingTotal) / totalUnits) * 100
+          ) / 100;
+          updateTrackedPriceStmt.run(weightedAverage, item.productId);
+        }
 
         Array.from({ length: item.qty }, (_, index) => itemImeis[index] || "").forEach((imei, index) => {
           const unitCost = incomingRates[index]!;
@@ -551,6 +643,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
             unitId,
             item.productId,
             imei,
+            secondaryImeis.get(imei) ?? null,
             unitCost,
             unitCost,
             (imei ? originalRateMap.get(imei) : undefined) ?? unitCost,
@@ -571,13 +664,21 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
           });
         });
       } else {
-        updateProductStmt.run(item.qty, item.rateExcludingTax || item.price, item.productId);
+        const stockUnitCost = item.costKnown
+          ? (item.rateExcludingTax ?? item.price ?? 0)
+          : 0;
+
+        if (item.costKnown) {
+          updateProductStmt.run(item.qty, stockUnitCost, item.productId);
+        } else {
+          updateProductQtyOnlyStmt.run(item.qty, item.productId);
+        }
 
         recordStockMovement(db, {
           productId: item.productId,
           movementType: "PURCHASE",
           quantity: item.qty,
-          costPerUnit: item.rateExcludingTax || item.price,
+          costPerUnit: stockUnitCost,
           referenceId: purchaseId,
           notes: `Inward Purchase Bill ${invoiceNo} (${purchaseType})`,
           createdBy: input.user || "Purchaser",
@@ -658,12 +759,12 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       }
     }
 
-    // Dealer Ledger Updates:
-    // 1. Credit entry: Bill amount increases payable to Dealer
-    recordSupplierLedger(db, effectiveDealerId, "PURCHASE", purchaseId, 0, total, `Purchase Invoice ${invoiceNo} (${purchaseType})`);
-    // 2. Debit entry: Paid amount reduces payable
-    if (paid > 0) {
-      recordSupplierLedger(db, effectiveDealerId, "PAYMENT", purchaseId, paid, 0, `Payment for invoice ${invoiceNo}`, resolvedAccountId, mode);
+    // Pending Quick Stock must not create supplier liability before completion.
+    if (!isQuickStock) {
+      recordSupplierLedger(db, effectiveDealerId, "PURCHASE", purchaseId, 0, total, `Purchase Invoice ${invoiceNo} (${purchaseType})`);
+      if (paid > 0) {
+        recordSupplierLedger(db, effectiveDealerId, "PAYMENT", purchaseId, paid, 0, `Payment for invoice ${invoiceNo}`, resolvedAccountId, mode);
+      }
     }
 
     // Log Audit
@@ -673,8 +774,13 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       action: "PURCHASE_CREATE",
       module: "PURCHASES",
       recordId: purchaseId,
-      newValue: { invoiceNo, total, dealerName: dealer.name, purchaseType, dueAmount },
-      reason: `Recorded ${purchaseType} dealer bill ${invoiceNo} for ${dealer.name}`,
+      newValue: {
+        invoiceNo, total, dealerName: dealer.name, purchaseType, dueAmount,
+        detailsStatus: isQuickStock ? "PENDING" : "COMPLETED",
+      },
+      reason: isQuickStock
+        ? `Recorded pending Quick Stock entry ${invoiceNo}`
+        : `Recorded ${purchaseType} dealer bill ${invoiceNo} for ${dealer.name}`,
     });
 
     db.exec("COMMIT;");
@@ -695,6 +801,7 @@ export function recordPurchase(db: DatabaseSync, input: CreatePurchaseInput): Pu
       dueAmount,
       mode,
       status: initialStatus,
+      detailsStatus: isQuickStock ? "PENDING" : "COMPLETED",
       originalInvoiceNo: input.originalInvoiceNo,
       originalInvoiceDate: input.originalInvoiceDate,
       referenceNo: input.referenceNo,
@@ -811,7 +918,11 @@ export function recordPurchasePayment(
     throw new Error(`Purchase with ID ${input.purchaseId} not found`);
   }
 
-  if (input.amount <= 0) {
+  if (purchase.details_status === "PENDING") {
+    throw new Error("Complete the purchase details before recording a payment");
+  }
+
+  if (!(input.amount > 0)) {
     throw new Error("Payment amount must be greater than zero");
   }
 
@@ -1010,17 +1121,18 @@ export function deletePurchasePayment(
   db: DatabaseSync,
   arg1: string,
   arg2?: string,
-  arg3?: string
+  arg3?: string,
+  expectedPurchaseId?: string
 ): { success: boolean; purchaseId: string; purchase: Purchase } {
   let paymentId = arg1;
-  let user = arg2;
+  let user = arg2 ?? arg3;
   if (arg2 && (arg2.startsWith("pay") || arg1.startsWith("pur"))) {
     paymentId = arg2;
     user = arg3;
   }
 
   const payment = db.prepare("SELECT * FROM payments WHERE id = ?").get(paymentId) as any;
-  if (!payment) {
+  if (!payment || (expectedPurchaseId && (payment.ref_id !== expectedPurchaseId || payment.party !== "supplier"))) {
     throw new Error(`Payment with ID ${paymentId} not found`);
   }
 

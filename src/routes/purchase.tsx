@@ -24,6 +24,7 @@ import {
   type PaymentEntry,
   type PaymentMode,
   type Purchase,
+  type PurchaseAttachment,
   type DebitNote,
   type Supplier,
 } from "@/lib/types";
@@ -31,6 +32,8 @@ import { InvoiceModal } from "@/components/invoice/InvoiceModal";
 import { purchaseToInvoiceProps, debitNoteToInvoiceProps } from "@/components/invoice/invoiceAdapters";
 import { FastPurchaseEntry } from "@/components/purchase/FastPurchaseEntry";
 import { PurchaseDeleteModal } from "@/components/purchase/PurchaseDeleteModal";
+import { CompletePurchaseModal } from "@/components/purchase/CompletePurchaseModal";
+import { purchasesApi } from "@/services/api";
 import { QuickStockEntryModal } from "@/components/purchase/QuickStockEntryModal";
 
 export const Route = createFileRoute("/purchase")({
@@ -39,6 +42,8 @@ export const Route = createFileRoute("/purchase")({
   }),
   component: PurchasePage,
 });
+
+const isPending = (p: Purchase) => p.detailsStatus === "PENDING";
 
 export function PurchasePage() {
   const { db, recordPurchase, addSupplier, refreshFromBackend } = useStore();
@@ -60,19 +65,13 @@ export function PurchasePage() {
   const [quickStockModalOpen, setQuickStockModalOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedBill, setSelectedBill] = useState<Purchase | null>(null);
-  const [addBillModalPurchase, setAddBillModalPurchase] = useState<Purchase | null>(null);
-  const [newBillInvoiceNo, setNewBillInvoiceNo] = useState("");
-  const [newBillDate, setNewBillDate] = useState(todayISO());
-  const [newBillDealerId, setNewBillDealerId] = useState("");
-  const [newBillRate, setNewBillRate] = useState("");
-  const [newBillNotes, setNewBillNotes] = useState("");
-  const [newBillFileName, setNewBillFileName] = useState("");
-  const [isUpdatingBill, setIsUpdatingBill] = useState(false);
+  const [purchaseToComplete, setPurchaseToComplete] = useState<Purchase | null>(null);
   const [purchaseToDelete, setPurchaseToDelete] = useState<Purchase | null>(null);
   const [selectedPurchaseInvoice, setSelectedPurchaseInvoice] = useState<Purchase | null>(null);
   const [selectedDebitNoteInvoice, setSelectedDebitNoteInvoice] = useState<DebitNote | null>(null);
 
 
+  const [billAttachments, setBillAttachments] = useState<PurchaseAttachment[]>([]);
   const [billPayments, setBillPayments] = useState<PaymentEntry[]>([]);
   const [loadingPayments, setLoadingPayments] = useState(false);
   const [payModalOpen, setPayModalOpen] = useState(false);
@@ -108,6 +107,19 @@ export function PurchasePage() {
     } else {
       setBillPayments([]);
     }
+  }, [selectedBill]);
+
+  useEffect(() => {
+    setBillAttachments([]);
+    if (!selectedBill) return;
+    let current = true;
+    purchasesApi
+      .getAttachments(selectedBill.id)
+      .then((list) => current && setBillAttachments(list))
+      .catch((err) => console.error("Failed to load bill attachments", err));
+    return () => {
+      current = false;
+    };
   }, [selectedBill]);
 
   const openAddPaymentModal = (bill: Purchase) => {
@@ -275,7 +287,7 @@ export function PurchasePage() {
               variant={activeTab === "PENDING_BILLS" ? "primary" : "outline"}
               onClick={() => setActiveTab("PENDING_BILLS")}
             >
-              Pending Purchase Bills ({db.purchases.filter((p) => p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0).length})
+              Pending Purchase Bills ({db.purchases.filter(isPending).length})
             </Button>
             <Button
               variant={activeTab === "BILLS" ? "primary" : "outline"}
@@ -356,8 +368,8 @@ export function PurchasePage() {
             }
           />
 
-          {filteredPurchases.length === 0 ? (
-            <Empty text="No dealer purchase bills found." />
+          {(activeTab === "PENDING_BILLS" ? filteredPurchases.filter(isPending) : filteredPurchases).length === 0 ? (
+            <Empty text={activeTab === "PENDING_BILLS" ? "No pending purchase bills." : "No dealer purchase bills found."} />
           ) : (
             <Table
               head={[
@@ -376,9 +388,7 @@ export function PurchasePage() {
               ]}
             >
               {(activeTab === "PENDING_BILLS"
-                ? filteredPurchases.filter(
-                    (p) => p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0
-                  )
+                ? filteredPurchases.filter(isPending)
                 : filteredPurchases
               ).map((p) => {
                 const dealer = dealerMap.get(p.supplierId || p.dealerId || "");
@@ -389,13 +399,11 @@ export function PurchasePage() {
                     <Td mono className="font-semibold text-primary">
                       <div>{p.invoiceNo}</div>
                       <div className="flex flex-wrap gap-1 mt-0.5">
-                        {p.invoiceNo.startsWith("NO-BILL-") && (
-                          <Badge tone="warning" className="text-[9px]">BILL PENDING</Badge>
-                        )}
-                        {(p.supplierId === "sup_none" || !p.supplierId) && (
+                        {isPending(p) && <Badge tone="warning" className="text-[9px]">BILL PENDING</Badge>}
+                        {isPending(p) && p.supplierId === "sup_none" && (
                           <Badge tone="danger" className="text-[9px]">DEALER PENDING</Badge>
                         )}
-                        {p.total === 0 && (
+                        {isPending(p) && p.total === 0 && (
                           <Badge tone="info" className="text-[9px]">RATE PENDING</Badge>
                         )}
                       </div>
@@ -413,14 +421,16 @@ export function PurchasePage() {
                     <Td>
                       <Badge
                         tone={
-                          due === 0
+                          isPending(p)
+                            ? "warning"
+                            : due === 0
                             ? "success"
                             : p.paid > 0
                             ? "warning"
                             : "danger"
                         }
                       >
-                        {due === 0 ? "PAID" : p.paid > 0 ? "PARTIAL" : "UNPAID"}
+                        {isPending(p) ? "PENDING" : due === 0 ? "PAID" : p.paid > 0 ? "PARTIAL" : "UNPAID"}
                       </Badge>
                     </Td>
                     <Td>
@@ -451,20 +461,12 @@ export function PurchasePage() {
                     </Td>
                     <Td>
                       <div className="flex items-center gap-1.5">
-                        {(p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0) && (
+                        {canEditPurchase && isPending(p) && (
                           <Button
                             size="sm"
                             variant="outline"
                             className="text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100 font-medium"
-                            onClick={() => {
-                              setAddBillModalPurchase(p);
-                              setNewBillInvoiceNo(p.invoiceNo.startsWith("NO-BILL-") ? "" : p.invoiceNo);
-                              setNewBillDate(p.date || todayISO());
-                              setNewBillDealerId(p.supplierId && p.supplierId !== "sup_none" ? p.supplierId : "");
-                              setNewBillRate(p.total > 0 ? String(p.total) : "");
-                              setNewBillNotes("");
-                              setNewBillFileName("");
-                            }}
+                            onClick={() => setPurchaseToComplete(p)}
                           >
                             Complete Purchase Details
                           </Button>
@@ -479,7 +481,7 @@ export function PurchasePage() {
                             + Pay
                           </Button>
                         )}
-                        {canEditPurchase && (
+                        {canEditPurchase && !isPending(p) && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -625,14 +627,18 @@ export function PurchasePage() {
                   </Badge>
                   <Badge
                     tone={
-                      (selectedBill.dueAmount !== undefined ? selectedBill.dueAmount : Math.max(0, selectedBill.total - selectedBill.paid)) === 0
+                      isPending(selectedBill)
+                        ? "warning"
+                        : (selectedBill.dueAmount !== undefined ? selectedBill.dueAmount : Math.max(0, selectedBill.total - selectedBill.paid)) === 0
                         ? "success"
                         : selectedBill.paid > 0
                         ? "warning"
                         : "danger"
                     }
                   >
-                    {(selectedBill.dueAmount !== undefined ? selectedBill.dueAmount : Math.max(0, selectedBill.total - selectedBill.paid)) === 0
+                    {isPending(selectedBill)
+                      ? "PENDING"
+                      : (selectedBill.dueAmount !== undefined ? selectedBill.dueAmount : Math.max(0, selectedBill.total - selectedBill.paid)) === 0
                       ? "PAID"
                       : selectedBill.paid > 0
                       ? "PARTIALLY PAID"
@@ -703,6 +709,17 @@ export function PurchasePage() {
                 <span className="font-semibold text-foreground">{selectedBill.mode}</span>
               </div>
             </div>
+
+            {billAttachments.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <span className="font-bold">📎 Bill files:</span>
+                {billAttachments.map((a) => (
+                  <a key={a.id} href={a.fileData} download={a.fileName} className="text-primary underline">
+                    {a.fileName}
+                  </a>
+                ))}
+              </div>
+            )}
 
             {/* Payment History Section */}
             <div className="space-y-2 pt-2 border-t border-border">
@@ -1047,117 +1064,15 @@ export function PurchasePage() {
         />
       )}
 
-      {/* Complete Purchase Details Modal */}
-      <Modal
-        open={Boolean(addBillModalPurchase)}
-        onClose={() => setAddBillModalPurchase(null)}
-        title={`Complete Purchase Details — ${addBillModalPurchase?.invoiceNo || ""}`}
-        wide
-      >
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!addBillModalPurchase || isUpdatingBill) return;
-            setIsUpdatingBill(true);
-            try {
-              const totalQty = addBillModalPurchase.items.reduce((s, i) => s + i.qty, 0) || 1;
-              const parsedRate = Number(newBillRate) || 0;
-              const res = await fetch(`/api/purchases/${addBillModalPurchase.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  invoiceNo: newBillInvoiceNo.trim() || addBillModalPurchase.invoiceNo,
-                  date: newBillDate,
-                  supplierId: newBillDealerId || undefined,
-                  total: parsedRate > 0 ? parsedRate * totalQty : undefined,
-                  unitRate: parsedRate > 0 ? parsedRate : undefined,
-                  notes: [newBillNotes.trim(), newBillFileName ? `Bill File: ${newBillFileName}` : ""]
-                    .filter(Boolean)
-                    .join(" | "),
-                }),
-              });
-              if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || "Failed to update purchase details");
-              }
-              await refreshFromBackend();
-              setAddBillModalPurchase(null);
-            } catch (err: any) {
-              alert(err?.message || "Failed to update purchase details");
-            } finally {
-              setIsUpdatingBill(false);
-            }
-          }}
-          className="space-y-4"
-        >
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Select Dealer Name">
-              <Select value={newBillDealerId} onChange={(e) => setNewBillDealerId(e.target.value)}>
-                <option value="">-- Choose Dealer --</option>
-                {db.suppliers
-                  .filter((s) => s.id !== "sup_none")
-                  .map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-            <Field label="Purchase Rate (₹ per unit)">
-              <Input
-                type="number"
-                min="0"
-                value={newBillRate}
-                onChange={(e) => setNewBillRate(e.target.value)}
-                placeholder="Enter purchase rate"
-              />
-            </Field>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Field label="Bill / Invoice Number">
-              <Input
-                value={newBillInvoiceNo}
-                onChange={(e) => setNewBillInvoiceNo(e.target.value)}
-                placeholder="e.g. INV-2026-101"
-              />
-            </Field>
-            <Field label="Bill Date">
-              <Input
-                type="date"
-                value={newBillDate}
-                onChange={(e) => setNewBillDate(e.target.value)}
-              />
-            </Field>
-            <Field label="Upload Purchase Bill (PDF/Img)">
-              <Input
-                type="file"
-                accept=".pdf,image/*"
-                onChange={(e) => setNewBillFileName(e.target.files?.[0]?.name || "")}
-              />
-            </Field>
-          </div>
-          <Field label="Notes">
-            <Input
-              value={newBillNotes}
-              onChange={(e) => setNewBillNotes(e.target.value)}
-              placeholder="Update notes..."
-            />
-          </Field>
-          <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button type="button" variant="ghost" onClick={() => setAddBillModalPurchase(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" disabled={isUpdatingBill}>
-              {isUpdatingBill ? "Saving..." : "Complete Purchase Details"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      {canEditPurchase && purchaseToComplete && (
+        <CompletePurchaseModal
+          key={purchaseToComplete.id}
+          purchase={purchaseToComplete}
+          onClose={() => setPurchaseToComplete(null)}
+        />
+      )}
 
-      <QuickStockEntryModal
-        open={quickStockModalOpen}
-        onClose={() => setQuickStockModalOpen(false)}
-      />
+      {quickStockModalOpen && <QuickStockEntryModal open onClose={() => setQuickStockModalOpen(false)} />}
     </div>
   );
 }

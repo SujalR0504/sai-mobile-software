@@ -149,6 +149,9 @@ export function recordDebitNote(db: DatabaseSync, input: CreateDebitNoteInput): 
     if (purchase.supplier_id !== dealerId) {
       throw new Error(`Purchase invoice '${purchase.invoice_no}' does not belong to selected dealer`);
     }
+    if (purchase.details_status === "PENDING") {
+      throw new Error("Complete the purchase details before issuing a debit note against it");
+    }
     originalPurchaseItems = db.prepare("SELECT * FROM purchase_items WHERE purchase_id = ?").all(input.purchaseId) as any[];
 
     // Calculate previously adjusted total against this purchase
@@ -518,6 +521,9 @@ export function applyDebitNote(db: DatabaseSync, debitNoteId: string, input: App
       }
       if (targetPurchase.supplier_id !== note.dealer_id) {
         throw new Error("Target purchase belongs to a different dealer");
+      }
+      if (targetPurchase.details_status === "PENDING") {
+        throw new Error("Complete the purchase details before applying a debit note to it");
       }
 
       const allocationId = uid("alloc");

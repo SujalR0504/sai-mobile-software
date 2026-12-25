@@ -1,3 +1,4 @@
+import { BILL_ACCEPT, readBillFile } from "@/lib/purchaseBill";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Field, Input, Modal, Select } from "../ui";
 import { useStore } from "@/lib/store";
@@ -1074,30 +1075,25 @@ export function FastPurchaseEntry({
           <label className="cursor-pointer">
             <input
               type="file"
-              accept="image/*,.pdf"
+              accept={BILL_ACCEPT}
               className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    triggerExtraction({
-                      fileName: file.name,
-                      mimeType: file.type,
-                      base64: reader.result as string,
-                      text: file.name,
-                    });
-                    setAttachments((curr) => [
-                      ...curr,
-                      {
-                        fileName: file.name,
-                        fileType: file.type,
-                        fileSize: file.size,
-                        fileData: reader.result as string,
-                      },
-                    ]);
-                  };
-                  reader.readAsDataURL(file);
+              onChange={async (e) => {
+                const input = e.target;
+                const file = input.files?.[0];
+                if (!file) return;
+                try {
+                  const bill = await readBillFile(file);
+                  setAttachments((curr) => [...curr, bill]);
+                  triggerExtraction({
+                    fileName: bill.fileName,
+                    mimeType: bill.fileType,
+                    base64: bill.fileData,
+                    text: bill.fileName,
+                  });
+                } catch (err: any) {
+                  setErrorMessage(err.message);
+                } finally {
+                  input.value = "";
                 }
               }}
             />

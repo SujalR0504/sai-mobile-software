@@ -213,7 +213,7 @@ export function getEMIReport(db: DatabaseSync) {
 
 export function getDealerReport(db: DatabaseSync) {
   const dealers = db.prepare("SELECT * FROM suppliers ORDER BY name ASC").all() as any[];
-  const purchases = db.prepare("SELECT * FROM purchases WHERE status != 'VOID'").all() as any[];
+  const purchases = db.prepare("SELECT * FROM purchases WHERE status != 'VOID' AND details_status <> 'PENDING'").all() as any[];
   const payments = db.prepare("SELECT * FROM payments WHERE party = 'supplier' OR party = 'dealer'").all() as any[];
 
   const dealerRows = dealers.map((d) => {

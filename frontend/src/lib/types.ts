@@ -722,6 +722,7 @@ export interface Purchase {
   businessId?: string;
   branchId?: string;
   invoiceNo: string;
+  detailsStatus?: "PENDING" | "COMPLETED";
   purchaseType?: "GST" | "NON_GST";
   date: string;
   supplierId: string;

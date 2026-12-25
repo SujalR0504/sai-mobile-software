@@ -15,6 +15,7 @@ import type {
 import { getSettings } from "../repositories/repository";
 import { logAudit } from "./auditService";
 import { recordCashbookEntry, recordCustomerLedger } from "./ledgerService";
+import { assertStockCostKnown } from "./pendingStockGuard";
 import { recordStockMovement } from "./stockMovementService";
 import { createEMIAccountAndSchedule, createEMIReceivable } from "./emiService";
 import {
@@ -361,6 +362,7 @@ export function createOrder(db: DatabaseSync, input: CreateOrderInput): Customer
     `);
 
     for (const item of processedItems) {
+      assertStockCostKnown(db, item);
       // Lookup product cost price
       const prod = db
         .prepare("SELECT purchase_price, tracked, qty FROM products WHERE id = ?")
@@ -894,9 +896,11 @@ export function convertOrderToSale(
 
   // Validate items inventory availability
   for (const item of items) {
+    assertStockCostKnown(db, { productId: item.product_id, unitId: item.unit_id, imei: item.imei, qty: item.qty });
     if (item.unit_id) {
       const u = db.prepare("SELECT * FROM units WHERE id = ?").get(item.unit_id) as any;
       if (!u) throw new Error(`Unit '${item.unit_id}' not found`);
+      if (u.purchase_price > 0) item.cost_price = u.purchase_price;
       if (
         u.status !== "available" &&
         u.status !== "IN_STOCK" &&

@@ -65,7 +65,11 @@ export async function authRoutes({
     const users = db.prepare("SELECT COUNT(*) AS count FROM users").get() as any;
     const pins = db.prepare("SELECT COUNT(*) AS count FROM admin_pins").get() as any;
 
+    const shop = db.prepare("SELECT shop_name, logo_url FROM settings WHERE id = 'shop'").get() as any;
+
     return jsonResponse({
+      shopName: shop?.shop_name || "",
+      logoUrl: shop?.logo_url || "",
       setupRequired: Number(users.count) === 0 && Number(pins.count) === 0,
     });
   }

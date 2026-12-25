@@ -16,7 +16,8 @@ export const Route = createFileRoute("/login")({
 type LoginMode = "pin" | "credentials";
 
 export function LoginPage() {
-  const { db } = useStore();
+  const { refreshFromBackend } = useStore();
+  const [shop, setShop] = useState({ name: "", logoUrl: "" });
   const navigate = useNavigate();
   const [mode, setMode] = useState<LoginMode>("pin");
   const [pin, setPin] = useState("");
@@ -34,7 +35,10 @@ export function LoginPage() {
   useEffect(() => {
     fetch("/api/auth/setup-status")
       .then((res) => res.json())
-      .then((data) => setSetupRequired(Boolean(data.setupRequired)))
+      .then((data) => {
+        setSetupRequired(Boolean(data.setupRequired));
+        setShop({ name: data.shopName || "", logoUrl: data.logoUrl || "" });
+      })
       .catch(() => setError("Unable to check initial setup. Please refresh."))
       .finally(() => setSetupChecked(true));
   }, []);
@@ -76,6 +80,7 @@ export function LoginPage() {
         return;
       }
       localStorage.setItem("erp_user", JSON.stringify(data.user));
+      await refreshFromBackend();
       navigate({ to: "/pos" });
     } catch {
       setError("Server connection error");
@@ -102,6 +107,7 @@ export function LoginPage() {
         return;
       }
       localStorage.setItem("erp_user", JSON.stringify(data.user));
+      await refreshFromBackend();
       navigate({ to: data.user.role === "SALES" ? "/pos" : "/" });
     } catch {
       setError("Server connection error");
@@ -115,15 +121,15 @@ export function LoginPage() {
       <div className="w-full max-w-md space-y-4">
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          {db.settings.logoUrl && (
+          {shop.logoUrl && (
             <img
-              src={db.settings.logoUrl}
-              alt={db.settings.shopName || "Shop logo"}
+              src={shop.logoUrl}
+              alt={shop.name || "Shop logo"}
               className="inline-block size-16 rounded-2xl object-contain bg-black shadow-lg shadow-primary/25 border border-border/40 p-1"
             />
           )}
           <h1 className="text-xl font-bold tracking-tight text-foreground">
-            {db.settings.shopName || "Mobile Shop ERP"}
+            {shop.name || "Mobile Shop ERP"}
           </h1>
           <p className="text-xs text-muted-foreground uppercase tracking-widest font-medium">
             POS & ERP · Branch 01
@@ -156,6 +162,7 @@ export function LoginPage() {
                     return;
                   }
                   localStorage.setItem("erp_user", JSON.stringify(data.user));
+                  await refreshFromBackend();
                   navigate({ to: "/" });
                 } catch {
                   setError("Server connection error");

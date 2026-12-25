@@ -1,6 +1,8 @@
 import { getFullDB, getSettings } from "../repositories/repository";
 import { resetDemoData, updateSettings, wipeStoreData } from "../services/settingsService";
-import { jsonResponse, type RouteContext } from "./types";
+import { getSessionUser } from "../services/sessionService";
+import { isAdmin, limitToUser } from "./accessControl";
+import { errorResponse, jsonResponse, type RouteContext } from "./types";
 
 export async function settingsRoutes({ request, pathname, method, db }: RouteContext): Promise<Response | null> {
   // Health
@@ -10,7 +12,9 @@ export async function settingsRoutes({ request, pathname, method, db }: RouteCon
 
   // Hydration / Full DB
   if (pathname === "/api/db" && method === "GET") {
-    return jsonResponse(getFullDB(db));
+    const user = getSessionUser(db, request);
+    if (!user) return errorResponse("Authentication required", 401, "UNAUTHORIZED");
+    return jsonResponse(limitToUser(db, user, getFullDB(db)));
   }
 
   // Settings
@@ -20,6 +24,13 @@ export async function settingsRoutes({ request, pathname, method, db }: RouteCon
       const body = await request.json();
       return jsonResponse(updateSettings(db, body));
     }
+  }
+
+  // Erasing data is checked here as well as in the router, so no other caller can reach it unguarded.
+  if (pathname === "/api/reset" || pathname === "/api/wipe") {
+    const user = getSessionUser(db, request);
+    if (!user) return errorResponse("Authentication required", 401, "UNAUTHORIZED");
+    if (!isAdmin(user)) return errorResponse("Only OWNER or ADMIN can erase store data", 403, "FORBIDDEN");
   }
 
   // Reset Demo DB

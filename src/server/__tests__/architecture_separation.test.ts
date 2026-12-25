@@ -1,13 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { getDB } from "../db/client";
-import { handleApiRequest } from "../api/router";
+import { handleApiRequest as dispatch } from "../api/router";
 import { validateIMEI, checkDuplicate, getIMEI, markAvailable, markSold } from "../services/imeiService";
 import { getCustomerOutstandingBreakdown } from "../services/duesAndPaymentsService";
 import { getSupplierDue } from "../services/duesAndPaymentsService";
 import { getProductStock } from "../services/stockService";
+import { createSession } from "../../../backend/src/services/sessionService";
 
 describe("Architecture Separation & Integrity Test Suite", () => {
   const db = getDB();
+  db.prepare(`
+    INSERT OR IGNORE INTO users (id, business_id, email, password_hash, name, role, status, created_at)
+    VALUES ('usr_arch_owner', 'biz_default', 'arch-owner@test.local', 'x', 'Arch Owner', 'OWNER', 'ACTIVE', '2026-01-01')
+  `).run();
+  const ownerCookie = createSession(db, "usr_arch_owner").split(";")[0]!;
+  const handleApiRequest = (request: Request) => {
+    request.headers.set("Cookie", ownerCookie);
+    return dispatch(request);
+  };
 
   test("1. Modular Route Dispatcher - Settings & Health", async () => {
     const healthReq = new Request("http://localhost:8080/api/health", { method: "GET" });

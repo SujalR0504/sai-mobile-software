@@ -1,3 +1,4 @@
+import { HttpError } from "../services/httpError";
 import {
   getOrders,
   getOrderById,
@@ -26,6 +27,7 @@ export async function orderRoutes({
       const reports = getOrderReports(db, { startDate, endDate });
       return jsonResponse(reports);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to load order reports", 400);
     }
   }
@@ -52,6 +54,7 @@ export async function orderRoutes({
         });
         return jsonResponse(orders);
       } catch (err: any) {
+        if (err instanceof HttpError) throw err;
         return errorResponse(err.message || "Failed to fetch orders", 400);
       }
     }
@@ -62,6 +65,7 @@ export async function orderRoutes({
         const created = createOrder(db, body);
         return jsonResponse(created, 201);
       } catch (err: any) {
+        if (err instanceof HttpError) throw err;
         return errorResponse(err.message || "Failed to create order", 400);
       }
     }
@@ -76,6 +80,7 @@ export async function orderRoutes({
       const updated = receiveOrderPayment(db, orderId, body);
       return jsonResponse(updated);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to receive order payment", 400);
     }
   }
@@ -89,6 +94,7 @@ export async function orderRoutes({
       const result = convertOrderToSale(db, orderId, body);
       return jsonResponse(result);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to convert order to sale", 400);
     }
   }
@@ -102,6 +108,7 @@ export async function orderRoutes({
       const cancelled = cancelOrder(db, orderId, body);
       return jsonResponse(cancelled);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to cancel order", 400);
     }
   }
@@ -115,6 +122,7 @@ export async function orderRoutes({
       const updated = updateOrderStatus(db, orderId, body.status, body.remarks, body.user);
       return jsonResponse(updated);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to update order status", 400);
     }
   }
@@ -135,6 +143,7 @@ export async function orderRoutes({
       );
       return jsonResponse(updated);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to assign IMEI to order", 400);
     }
   }
@@ -148,6 +157,7 @@ export async function orderRoutes({
       if (!order) return errorResponse("Order not found", 404, "NOT_FOUND");
       return jsonResponse(order);
     } catch (err: any) {
+      if (err instanceof HttpError) throw err;
       return errorResponse(err.message || "Failed to get order", 400);
     }
   }

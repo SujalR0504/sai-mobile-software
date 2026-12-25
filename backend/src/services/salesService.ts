@@ -4,6 +4,7 @@ import type { InterestType, LineItem, PaymentSplit, Sale } from "../../../shared
 import { getSales, getSettings } from "../repositories/repository";
 import { logAudit } from "./auditService";
 import { recordCashbookEntry, recordCustomerLedger } from "./ledgerService";
+import { assertStockCostKnown } from "./pendingStockGuard";
 import { recordStockMovement } from "./stockMovementService";
 import { createEMIAccountAndSchedule, createEMIReceivable } from "./emiService";
 import { checkEmployeePermission } from "./permissionService";
@@ -302,6 +303,7 @@ export function createSale(db: DatabaseSync, input: CreateSaleInput): Sale {
     if (!isQuotation) {
       for (const item of input.items) {
         if (item.bypassStock || item.isManual) continue;
+        assertStockCostKnown(db, item);
 
         if (item.unitId) {
           let unit = db.prepare("SELECT id, imei1, status, purchase_price FROM units WHERE id = ?").get(item.unitId) as any;
@@ -313,7 +315,8 @@ export function createSale(db: DatabaseSync, input: CreateSaleInput): Sale {
             if (unit.status !== "available" && unit.status !== "IN_STOCK") {
               throw new Error(`Unit with IMEI ${unit.imei1} is not available (Current status: ${unit.status})`);
             }
-            item.costPrice = item.costPrice ?? unit.purchase_price;
+            // The unit's own cost decides the profit, not the figure sent by the browser.
+            item.costPrice = unit.purchase_price > 0 ? unit.purchase_price : item.costPrice;
           } else {
             // Unit was not found in database by id or imei; clear unitId so it falls back to product deduction
             item.unitId = undefined;
@@ -322,7 +325,7 @@ export function createSale(db: DatabaseSync, input: CreateSaleInput): Sale {
         if (item.productId) {
           const product = db.prepare("SELECT id, name, qty, tracked, purchase_price FROM products WHERE id = ?").get(item.productId) as any;
           if (product) {
-            item.costPrice = item.costPrice ?? product.purchase_price ?? 0;
+            item.costPrice = item.costPrice || product.purchase_price || 0;
           } else {
             item.costPrice = item.costPrice ?? 0;
           }
