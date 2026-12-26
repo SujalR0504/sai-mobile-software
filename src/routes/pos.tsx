@@ -268,7 +268,7 @@ function POS() {
       const unitMatch = db.units.some(
         (u) =>
           u.productId === p.id &&
-          u.status === "available" &&
+          (u.status === "available" || u.status === "IN_STOCK") &&
           (u.imei1.toLowerCase().includes(q) || (u.imei2 && u.imei2.toLowerCase().includes(q))),
       );
       return (
@@ -544,7 +544,7 @@ function POS() {
 
     // 1. Check local units for exact IMEI match
     const unitMatch = db.units.find(
-      (u) => (u.imei1 === trimmed || u.imei2 === trimmed) && u.status === "available"
+      (u) => (u.imei1 === trimmed || u.imei2 === trimmed) && (u.status === "available" || u.status === "IN_STOCK")
     );
     if (unitMatch) {
       const prod = db.products.find((p) => p.id === unitMatch.productId);

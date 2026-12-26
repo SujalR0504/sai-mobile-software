@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button, Field, Input, Modal, Select } from "@/components/ui";
 import { todayISO } from "@/lib/format";
 import { useStore } from "@/lib/store";
+import { productsApi } from "@/services/api/productsApi";
 
 interface QuickStockEntryModalProps {
   open: boolean;
@@ -73,7 +74,8 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
           return;
         }
         const fullName = [brand.trim(), productName, variant.trim()].filter(Boolean).join(" ");
-        const created = await addProduct({
+        const created = await productsApi.addProduct({
+          id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           name: fullName,
           brand: brand.trim() || "Generic",
           category: category.trim() || "Mobile",
@@ -84,7 +86,7 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
           gstRate: 18,
           qty: 0,
           isImeiTracked: isMobile || Boolean(imei1.trim()),
-        });
+        } as any);
         productId = created.id;
         productName = created.name;
       } else {
