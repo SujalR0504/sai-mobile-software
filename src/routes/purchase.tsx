@@ -450,12 +450,12 @@ export function PurchasePage() {
                       {inr(due)}
                     </Td>
                     <Td>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-max">
                         {(p.invoiceNo.startsWith("NO-BILL-") || p.supplierId === "sup_none" || p.total === 0) && (
                           <Button
                             size="sm"
                             variant="outline"
-                            className="text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100 font-medium"
+                            className="text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100 font-medium whitespace-nowrap"
                             onClick={() => {
                               setAddBillModalPurchase(p);
                               setNewBillInvoiceNo(p.invoiceNo.startsWith("NO-BILL-") ? "" : p.invoiceNo);
@@ -479,20 +479,18 @@ export function PurchasePage() {
                             + Pay
                           </Button>
                         )}
-                        {canEditPurchase && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-blue-700"
-                            onClick={() => {
-                              setPurchaseToEdit(p);
-                              setActiveTab("NEW_PURCHASE");
-                            }}
-                            title="Edit purchase bill"
-                          >
-                            Edit
-                          </Button>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-blue-700"
+                          onClick={() => {
+                            setPurchaseToEdit(p);
+                            setActiveTab("NEW_PURCHASE");
+                          }}
+                          title="Edit purchase bill"
+                        >
+                          Edit
+                        </Button>
                         <Button
                           size="sm"
                           variant="outline"

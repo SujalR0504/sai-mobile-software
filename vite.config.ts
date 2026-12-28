@@ -13,6 +13,9 @@ export default defineConfig(({ command, mode }) => {
   const host = env.HOST || "0.0.0.0";
 
   return {
+    build: {
+      cssTarget: "chrome100",
+    },
     server: {
       host,
       port,

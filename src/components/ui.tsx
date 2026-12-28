@@ -5,7 +5,7 @@ export function Card({ className, children }: { className?: string; children: Re
   return (
     <div
       className={cn(
-        "glass rounded-2xl border border-border/80 shadow-[var(--shadow-card)] animate-in-soft transition-all duration-200",
+        "bg-card rounded-xl border border-border shadow-xs transition-colors duration-150",
         className,
       )}
     >
@@ -316,11 +316,11 @@ export function PageHead({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight text-foreground">{title}</h1>
-        {sub ? <p className="text-[12.5px] text-muted-foreground mt-0.5">{sub}</p> : null}
+      <div className="min-w-0">
+        <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">{title}</h1>
+        {sub ? <p className="text-[12px] sm:text-[12.5px] text-muted-foreground mt-0.5">{sub}</p> : null}
       </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2.5">{actions}</div> : null}
+      {actions ? <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">{actions}</div> : null}
     </div>
   );
 }
