@@ -522,6 +522,11 @@ export async function adminDeletionRoutes({
                          COALESCE(SUM(CASE WHEN cost_price > 0 THEN cost_price ELSE purchase_price END), 0) AS total_cost
                   FROM units
                   WHERE product_id = ? AND LOWER(COALESCE(status, '')) = 'available'
+                    AND NOT EXISTS (
+                      SELECT 1 FROM purchases pp
+                      WHERE pp.id = units.purchase_id AND pp.details_status = 'PENDING'
+                        AND units.cost_price <= 0 AND units.purchase_price <= 0
+                    )
                 `).get(product_id) as { unit_count: number; total_cost: number };
                 if (Number(remaining.unit_count) > 0) {
                   db.prepare("UPDATE products SET purchase_price = ? WHERE id = ?").run(

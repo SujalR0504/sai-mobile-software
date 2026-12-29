@@ -65,7 +65,11 @@ export async function authRoutes({
     const users = db.prepare("SELECT COUNT(*) AS count FROM users").get() as any;
     const pins = db.prepare("SELECT COUNT(*) AS count FROM admin_pins").get() as any;
 
+    const shop = db.prepare("SELECT shop_name, logo_url FROM settings WHERE id = 'shop'").get() as any;
+
     return jsonResponse({
+      shopName: shop?.shop_name || "",
+      logoUrl: shop?.logo_url || "",
       setupRequired: Number(users.count) === 0 && Number(pins.count) === 0,
     });
   }
@@ -262,8 +266,11 @@ export async function authRoutes({
 
     const body = await request.json() as any;
 
-    if (!/^\\d{4,}$/.test(String(body.pin || ""))) {
+    if (!/^\d{4,}$/.test(String(body.pin || ""))) {
       return errorResponse("PIN must contain at least 4 digits", 400);
+    }
+    if (String(body.pin) === "1234") {
+      return errorResponse("1234 is the well-known default PIN. Choose a different one.", 400);
     }
 
     setAdminPin(db, String(body.pin), sessionUser.name);

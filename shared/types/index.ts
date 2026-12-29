@@ -974,6 +974,7 @@ export interface Purchase {
   paid: number;
   mode: PaymentMode;
   status?: "COMPLETED" | "VOID" | "CANCELLED";
+  detailsStatus?: "PENDING" | "COMPLETED";
   // ERP metadata
   originalInvoiceNo?: string;
   originalInvoiceDate?: string;

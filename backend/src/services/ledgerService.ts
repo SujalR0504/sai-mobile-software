@@ -79,10 +79,11 @@ export function recordSupplierLedger(
   notes?: string,
   paymentAccountId?: string,
   paymentMethod?: string,
-  referenceNo?: string
+  referenceNo?: string,
+  entryDate?: string
 ): SupplierLedgerEntry {
   const id = uid("sled");
-  const date = todayISO();
+  const date = entryDate || todayISO();
   const now = new Date().toISOString();
 
   const last = db.prepare(`

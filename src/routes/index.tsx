@@ -231,6 +231,7 @@ export function DashboardPage() {
   // Permissions flags
   const canViewSales = isAdminOrOwner || role === "SALES" || role === "CASHIER" || role === "ACCOUNTANT";
   const canViewPurchases = isAdminOrOwner || role === "ACCOUNTANT";
+  const pendingPurchases = db.purchases.filter((p) => p.detailsStatus === "PENDING");
   const canViewStock = isAdminOrOwner || role === "SALES" || role === "CASHIER" || role === "TECHNICIAN";
 
   // Compute dateFrom and dateTo based on dateFilter
@@ -918,31 +919,31 @@ export function DashboardPage() {
             <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
               <div className="text-[10px] font-bold uppercase text-amber-800">Stock Added – Bill Pending</div>
               <div className="text-2xl font-black text-amber-700 mt-0.5">
-                {db.purchases.filter((p) => p.invoiceNo.startsWith("NO-BILL-")).length}
+                {pendingPurchases.length}
               </div>
             </div>
             <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3">
               <div className="text-[10px] font-bold uppercase text-rose-800">Dealer Details Pending</div>
               <div className="text-2xl font-black text-rose-700 mt-0.5">
-                {db.purchases.filter((p) => !p.supplierId || p.supplierId === "sup_none").length}
+                {pendingPurchases.filter((p) => p.supplierId === "sup_none").length}
               </div>
             </div>
             <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3">
               <div className="text-[10px] font-bold uppercase text-blue-800">Purchase Rate Pending</div>
               <div className="text-2xl font-black text-blue-700 mt-0.5">
-                {db.purchases.filter((p) => p.total === 0).length}
+                {pendingPurchases.filter((p) => p.total === 0).length}
               </div>
             </div>
             <div className="rounded-xl border border-purple-200 bg-purple-50/60 p-3">
               <div className="text-[10px] font-bold uppercase text-purple-800">Bills Awaiting Upload</div>
               <div className="text-2xl font-black text-purple-700 mt-0.5">
-                {db.purchases.filter((p) => p.invoiceNo.startsWith("NO-BILL-") || !p.otherReferences?.includes("Bill File:")).length}
+                {pendingPurchases.filter((p) => !db.purchaseAttachments?.some((a) => a.purchaseId === p.id)).length}
               </div>
             </div>
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
               <div className="text-[10px] font-bold uppercase text-emerald-800">Purchase Entries Completed</div>
               <div className="text-2xl font-black text-emerald-700 mt-0.5">
-                {db.purchases.filter((p) => !p.invoiceNo.startsWith("NO-BILL-") && p.supplierId && p.supplierId !== "sup_none" && p.total > 0).length}
+                {db.purchases.length - pendingPurchases.length}
               </div>
             </div>
           </div>

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import crypto from "node:crypto";
 import { logAudit } from "./auditService";
+import { assertPinNotLocked, recordPinResult } from "./pinThrottle";
 
 export type RestrictedAction =
   | "ADMIN_OVERRIDE"
@@ -42,12 +43,16 @@ export function verifyAdminPin(
   employeeName?: string
 ): boolean {
   if (!pin) return false;
+  // Anonymous sign-in attempts must not be able to lock out a signed-in user's approvals.
+  const throttleKey = employeeId ? `user:${employeeId}` : "sign-in";
+  assertPinNotLocked(throttleKey);
   const hashed = hashPin(pin);
 
   const row = db.prepare("SELECT pin_hash FROM admin_pins WHERE business_id = 'biz_default'").get() as any;
   const validHash = row?.pin_hash;
   if (!validHash) return false;
 
+  recordPinResult(throttleKey, hashed === validHash);
   if (hashed !== validHash) {
     logAudit(db, {
       userId: employeeId ?? "unknown",

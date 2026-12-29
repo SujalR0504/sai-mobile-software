@@ -2,13 +2,23 @@ import { describe, expect, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { getDB } from "../../../database/client";
-import { handleApiRequest } from "../routes/router";
+import { handleApiRequest as dispatch } from "../routes/router";
+import { createSession } from "../services/sessionService";
 import { calculateEMI, validateEMIInputs } from "../../../shared/utils/emi";
 import { checkEmployeePermission } from "../services/permissionService";
 import { getCustomerDue, getSupplierDue } from "../services/duesAndPaymentsService";
 
 describe("Commercial Mobile Shop ERP - Clean Architecture & Layer Separation", () => {
   const db = getDB();
+  db.prepare(`
+    INSERT OR IGNORE INTO users (id, business_id, email, password_hash, name, role, status, created_at)
+    VALUES ('usr_layer_owner', 'biz_default', 'layer-owner@test.local', 'x', 'Layer Owner', 'OWNER', 'ACTIVE', '2026-01-01')
+  `).run();
+  const ownerCookie = createSession(db, "usr_layer_owner").split(";")[0]!;
+  const handleApiRequest = (request: Request) => {
+    request.headers.set("Cookie", ownerCookie);
+    return dispatch(request);
+  };
 
   it("Layer Isolation: guarantees frontend does not directly import SQLite database connectors", () => {
     const frontendDir = path.resolve(process.cwd(), "frontend/src");

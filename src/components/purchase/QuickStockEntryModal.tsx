@@ -1,10 +1,13 @@
 import { useMemo, useState } from "react";
+import { Scan } from "lucide-react";
+import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
 import { Button, Field, Input, Modal, Select } from "@/components/ui";
 import { todayISO } from "@/lib/format";
+import { BILL_ACCEPT, purchaseErrorMessage, readBillFile } from "@/lib/purchaseBill";
 import { useStore } from "@/lib/store";
-import { productsApi } from "@/services/api/productsApi";
-import { BarcodeScannerModal } from "@/components/BarcodeScannerModal";
-import { Scan } from "lucide-react";
+import { productsApi } from "@/services/api";
+
+const MAX_TRACKED_QTY = 50;
 
 interface QuickStockEntryModalProps {
   open: boolean;
@@ -15,14 +18,14 @@ interface QuickStockEntryModalProps {
 interface QueuedQuickItem {
   productId: string;
   isNew: boolean;
+  tracked: boolean;
   category: string;
   subcategory: string;
   brand: string;
   model: string;
   variant: string;
   fullName: string;
-  imei1: string;
-  imei2: string;
+  rows: Array<{ imei1: string; imei2: string }>;
   qty: number;
   rate: number;
 }
@@ -32,209 +35,201 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
   const [selectedProductId, setSelectedProductId] = useState<string>("__new__");
   const [productSearch, setProductSearch] = useState("");
   const [showDropdown, setShowDropdown] = useState(false);
-
   const [category, setCategory] = useState("Mobile");
   const [subcategory, setSubcategory] = useState("Smartphone");
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
   const [variant, setVariant] = useState("");
-  const [imei1, setImei1] = useState("");
-  const [imei2, setImei2] = useState("");
+  const [imeiRows, setImeiRows] = useState<Array<{ imei1: string; imei2: string }>>([]);
   const [qty, setQty] = useState("1");
   const [entryDate, setEntryDate] = useState(todayISO());
   const [dealerId, setDealerId] = useState("");
   const [purchaseRate, setPurchaseRate] = useState("");
-  const [billFileName, setBillFileName] = useState("");
+  const [billFile, setBillFile] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
   const [queuedItems, setQueuedItems] = useState<QueuedQuickItem[]>([]);
+  const [scannerTarget, setScannerTarget] = useState<{ index: number; field: "imei1" | "imei2" } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
-  const [scannerTarget, setScannerTarget] = useState<"imei1" | "imei2" | null>(null);
 
-  const isMobile = category.toLowerCase().includes("mobile") || category.toLowerCase().includes("phone");
+  const isNew = selectedProductId === "__new__";
+  const existingProduct = db.products.find((p) => p.id === selectedProductId);
+  // Existing products keep their own tracking mode; the server applies the same rule.
+  const isTracked = isNew ? /mobile|phone/i.test(category) : Boolean(existingProduct?.tracked);
+  const numQty = Number(qty);
+  const visibleRows = isTracked && Number.isInteger(numQty) ? Math.min(Math.max(numQty, 0), MAX_TRACKED_QTY) : 0;
+  const rows = Array.from({ length: visibleRows }, (_, i) => imeiRows[i] ?? { imei1: "", imei2: "" });
+
+  const setImei = (index: number, patch: Partial<{ imei1: string; imei2: string }>) =>
+    setImeiRows((current) => {
+      const next = Array.from(
+        { length: Math.max(current.length, index + 1) },
+        (_, i) => current[i] ?? { imei1: "", imei2: "" }
+      );
+      next[index] = { ...next[index]!, ...patch };
+      return next;
+    });
+
+  // With products already queued, an untouched form is simply left out of the entry.
+  const hasCurrent = !isNew || Boolean(brand.trim() || model.trim() || rows.some((row) => row.imei1.trim() || row.imei2.trim()));
+  const currentRequired = queuedItems.length === 0 || hasCurrent;
 
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
     if (!q) return db.products.slice(0, 30);
     return db.products
-      .filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          (p.brand || "").toLowerCase().includes(q) ||
-          (p.model || "").toLowerCase().includes(q)
-      )
+      .filter((p) => [p.name, p.brand, p.model].some((text) => (text || "").toLowerCase().includes(q)))
       .slice(0, 30);
   }, [db.products, productSearch]);
 
   const handleProductSelect = (prodId: string) => {
     setSelectedProductId(prodId);
     setShowDropdown(false);
-    if (prodId === "__new__") {
-      setProductSearch("");
-      setBrand("");
-      setModel("");
-      setVariant("");
-      return;
-    }
     const p = db.products.find((x) => x.id === prodId);
-    if (p) {
-      setProductSearch(`${p.name} (${p.brand})`);
-      setCategory(p.category || "Mobile");
-      setBrand(p.brand || "");
-      setModel(p.name || "");
-      setVariant(p.variant || p.ramRom || "");
-      if (p.buyPrice && !purchaseRate) setPurchaseRate(String(p.buyPrice));
-    }
+    setProductSearch(p ? `${p.name} (${p.brand})` : "");
+    setBrand(p?.brand || "");
+    setModel(p?.name || "");
+    setVariant(p?.variant || "");
+    if (p) setCategory(p.category || "Mobile");
   };
 
-  const buildCurrentItem = (): QueuedQuickItem | null => {
-    const numQty = Math.max(1, Number(qty) || 1);
-    if (isMobile && !imei1.trim()) {
-      setError("IMEI 1 is required for mobile phones.");
-      return null;
-    }
-    if (imei1.trim()) {
-      const duplicateInDb = db.units.find((u) => u.imei1 === imei1.trim() || u.imei2 === imei1.trim());
-      const duplicateInQueue = queuedItems.find((q) => q.imei1 === imei1.trim() || q.imei2 === imei1.trim());
-      if (duplicateInDb || duplicateInQueue) {
-        setError(`IMEI ${imei1.trim()} already exists.`);
-        return null;
-      }
-    }
-    if (selectedProductId === "__new__" && !model.trim()) {
-      setError("Product Model is required.");
-      return null;
-    }
-    const existing = selectedProductId !== "__new__" ? db.products.find((p) => p.id === selectedProductId) : null;
-    const fullName = existing
-      ? existing.name
-      : [brand.trim(), model.trim(), variant.trim()].filter(Boolean).join(" ");
-
-    return {
-      productId: selectedProductId,
-      isNew: selectedProductId === "__new__",
-      category: category.trim() || "Mobile",
-      subcategory: subcategory.trim(),
-      brand: brand.trim() || "Generic",
-      model: model.trim(),
-      variant: variant.trim(),
-      fullName,
-      imei1: imei1.trim(),
-      imei2: imei2.trim(),
-      qty: numQty,
-      rate: Number(purchaseRate) || 0,
-    };
+  const handleSearchChange = (text: string) => {
+    // Typing after a choice drops it, so stock never goes to a product no longer shown.
+    if (!isNew) handleProductSelect("__new__");
+    setProductSearch(text);
+    setShowDropdown(true);
   };
 
-  const handleAddToQueue = () => {
-    setError("");
-    const item = buildCurrentItem();
-    if (!item) return;
-    setQueuedItems((prev) => [...prev, item]);
-    // Reset item-specific fields for next product
-    setSelectedProductId("__new__");
-    setProductSearch("");
-    setBrand("");
-    setModel("");
-    setVariant("");
-    setImei1("");
-    setImei2("");
+  const resetCurrent = () => {
+    handleProductSelect("__new__");
+    setImeiRows([]);
     setQty("1");
     setPurchaseRate("");
   };
 
+  const validate = (): string => {
+    if (isNew && !model.trim()) return "Product Model is required.";
+    if (!Number.isInteger(numQty) || numQty < 1) return "Quantity must be a positive whole number.";
+    // The server allows each product once per entry, because each gets one rate on the bill.
+    const name = currentItem().fullName.toLowerCase();
+    if (queuedItems.some((item) => (isNew ? item.fullName.toLowerCase() === name : item.productId === selectedProductId))) {
+      return "This product is already added. Remove it and add it again with the full quantity.";
+    }
+    if (!isTracked) return "";
+    if (numQty > MAX_TRACKED_QTY) return `Add at most ${MAX_TRACKED_QTY} phones in one entry.`;
+
+    const seen = new Set<string>(queuedItems.flatMap((item) => item.rows.flatMap((row) => [row.imei1, row.imei2])));
+    for (const [index, row] of rows.entries()) {
+      const primary = row.imei1.trim();
+      const secondary = row.imei2.trim();
+      if (!primary) return `IMEI 1 is required for phone ${index + 1}.`;
+      for (const imei of [primary, secondary].filter(Boolean)) {
+        if (!/^\d{14,16}$/.test(imei) && imei.length < 8) return `IMEI ${imei} is not valid.`;
+        if (seen.has(imei)) return `IMEI ${imei} is entered more than once.`;
+        if (db.units.some((u) => u.imei1 === imei || u.imei2 === imei)) {
+          return `IMEI ${imei} already exists in inventory.`;
+        }
+        seen.add(imei);
+      }
+    }
+    return "";
+  };
+
+  const currentItem = (): QueuedQuickItem => ({
+    productId: selectedProductId,
+    isNew,
+    tracked: isTracked,
+    category: category.trim() || "Mobile",
+    subcategory: subcategory.trim(),
+    brand: brand.trim() || "Generic",
+    model: model.trim(),
+    variant: variant.trim(),
+    fullName: existingProduct?.name || [brand.trim(), model.trim(), variant.trim()].filter(Boolean).join(" "),
+    rows: rows.map((row) => ({ imei1: row.imei1.trim(), imei2: row.imei2.trim() })),
+    qty: numQty,
+    rate: Number(purchaseRate) || 0,
+  });
+
+  const handleAddToQueue = () => {
+    const problem = validate();
+    setError(problem);
+    if (problem) return;
+    setQueuedItems((current) => [...current, currentItem()]);
+    resetCurrent();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
-
-    let itemsToSave = [...queuedItems];
-    // If user didn't click "+ Add Product", include current form if valid
-    if (itemsToSave.length === 0 || model.trim() || imei1.trim()) {
-      const current = buildCurrentItem();
-      if (!current) {
-        if (itemsToSave.length === 0) return;
-      } else {
-        itemsToSave.push(current);
-      }
-    }
-
-    if (itemsToSave.length === 0) {
-      setError("Please add at least one product.");
-      return;
-    }
+    if (isSaving) return;
+    const problem = currentRequired ? validate() : "";
+    setError(problem);
+    if (problem) return;
 
     setIsSaving(true);
+    const items = currentRequired ? [...queuedItems, currentItem()] : [...queuedItems];
+    let createdAny = false;
     try {
-      const purchaseItems: any[] = [];
-      const imeisMap: Record<string, string[]> = {};
+      const attachments = billFile ? [await readBillFile(billFile)] : [];
 
-      for (const item of itemsToSave) {
-        let productId = item.productId;
-        let productName = item.fullName;
-        if (item.isNew) {
-          const created = await productsApi.addProduct({
-            id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: item.fullName,
-            brand: item.brand,
-            category: item.category,
-            model: item.model,
-            variant: item.variant || undefined,
-            buyPrice: item.rate,
-            sellPrice: item.rate,
-            gstRate: 18,
-            qty: 0,
-            tracked: item.category.toLowerCase().includes("mobile") || Boolean(item.imei1),
-            isImeiTracked: item.category.toLowerCase().includes("mobile") || Boolean(item.imei1),
-          } as any);
-          productId = created.id;
-          productName = created.name;
-        }
-
-        const imeisList = item.imei1 ? [item.imei1] : [];
-        if (imeisList.length > 0) {
-          imeisMap[productId] = [...(imeisMap[productId] || []), ...imeisList];
-        }
-
-        purchaseItems.push({
-          productId,
-          name: productName,
-          qty: item.qty,
-          price: item.rate,
-          gstRate: 0,
-          imeis: imeisList,
+      for (const [index, item] of items.entries()) {
+        if (!item.isNew) continue;
+        // Wait for the product to be saved: the stock entry refers to it.
+        const created = await productsApi.addProduct({
+          name: item.fullName,
+          brand: item.brand,
+          category: item.category,
+          model: item.model,
+          ...(item.variant ? { variant: item.variant } : {}),
+          tracked: item.tracked,
+          mrp: item.rate,
+          purchasePrice: item.rate,
+          sellingPrice: item.rate,
+          gst: 18,
+          warrantyMonths: 12,
+          reorderLevel: 2,
+          qty: 0,
         });
+        createdAny = true;
+        items[index] = { ...item, productId: created.id, fullName: created.name, isNew: false };
       }
 
-      const invoiceNo = `NO-BILL-${Date.now().toString().slice(-4)}`;
+      const allRows = items.flatMap((item) => item.rows);
+      const subcategories = [...new Set(items.map((item) => item.subcategory).filter(Boolean))].join(", ");
       await recordPurchase({
-        dealerId: dealerId || "",
-        supplierId: dealerId || "",
-        invoiceNo,
+        entryType: "QUICK_STOCK",
+        dealerId,
+        supplierId: dealerId,
         date: entryDate,
         purchaseType: "NON_GST",
         rateMode: "INCLUSIVE",
-        items: purchaseItems,
-        imeis: imeisMap,
+        items: items.map((item) => ({
+          productId: item.productId,
+          name: item.fullName,
+          qty: item.qty,
+          price: item.rate,
+          gstRate: 0,
+          imeis: item.rows.map((row) => row.imei1),
+        })),
+        imeis: Object.fromEntries(
+          items.filter((item) => item.tracked).map((item) => [item.productId, item.rows.map((row) => row.imei1)])
+        ),
+        secondaryImeis: Object.fromEntries(allRows.filter((row) => row.imei2).map((row) => [row.imei1, row.imei2])),
         paid: 0,
         mode: "Credit",
-        otherReferences: [
-          notes.trim(),
-          billFileName ? `Bill File: ${billFileName}` : "",
-          itemsToSave
-            .filter((i) => i.imei2)
-            .map((i) => `IMEI2: ${i.imei2}`)
-            .join(", "),
-        ]
-          .filter(Boolean)
-          .join(" | "),
+        otherReferences: [notes.trim(), subcategories ? `Subcategory: ${subcategories}` : ""].filter(Boolean).join(" | "),
+        attachments,
       } as any);
 
-      await refreshFromBackend();
-      setQueuedItems([]);
       onSuccess?.();
       onClose();
-    } catch (err: any) {
-      setError(err?.message || "Failed to save quick stock entry");
+    } catch (err) {
+      setError(purchaseErrorMessage(err, "Failed to save quick stock entry"));
+      if (createdAny) {
+        // Those products exist now, so a retry must reuse them instead of adding them again.
+        setQueuedItems(items);
+        resetCurrent();
+        await refreshFromBackend();
+      }
     } finally {
       setIsSaving(false);
     }
@@ -249,28 +244,26 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
           </div>
         )}
 
-        {/* Searchable Product Selector */}
         <div className="relative">
           <Field label="Search Existing Product or Create New">
             <Input
               value={productSearch}
               onFocus={() => setShowDropdown(true)}
-              onChange={(e) => {
-                setProductSearch(e.target.value);
-                setShowDropdown(true);
-                if (!e.target.value.trim()) {
-                  setSelectedProductId("__new__");
-                }
-              }}
+              onBlur={() => setShowDropdown(false)}
+              onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Type product name, brand, or model to search..."
             />
           </Field>
           {showDropdown && (
-            <div className="absolute z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-xl border border-border bg-background shadow-lg">
+            // Keep focus in the search box while an option is being clicked.
+            <div
+              onMouseDown={(e) => e.preventDefault()}
+              className="absolute z-50 mt-1 max-h-52 w-full overflow-y-auto rounded-xl border border-border bg-background shadow-lg"
+            >
               <button
                 type="button"
                 onClick={() => handleProductSelect("__new__")}
-                className="w-full px-3 py-2 text-left text-xs font-bold text-primary hover:bg-muted/50 border-b border-border"
+                className="w-full border-b border-border px-3 py-2 text-left text-xs font-bold text-primary hover:bg-muted/50"
               >
                 + New Product / Model
               </button>
@@ -282,7 +275,7 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
                     key={p.id}
                     type="button"
                     onClick={() => handleProductSelect(p.id)}
-                    className="w-full px-3 py-2 text-left text-xs hover:bg-muted/50 flex items-center justify-between"
+                    className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted/50"
                   >
                     <span className="font-medium text-foreground">{p.name}</span>
                     <span className="text-[10px] text-muted-foreground">{p.brand}</span>
@@ -295,7 +288,7 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Category *">
-            <Input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Mobile / Accessory" required={queuedItems.length === 0} />
+            <Input value={category} onChange={(e) => setCategory(e.target.value)} placeholder="Mobile / Accessory" required={currentRequired} />
           </Field>
           <Field label="Subcategory">
             <Input value={subcategory} onChange={(e) => setSubcategory(e.target.value)} placeholder="Smartphone / Charger" />
@@ -307,33 +300,38 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Product Model *">
-            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="e.g. Galaxy A55" required={queuedItems.length === 0} />
+            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="e.g. Galaxy A55" required={currentRequired} />
           </Field>
           <Field label="RAM / Storage / Variant">
             <Input value={variant} onChange={(e) => setVariant(e.target.value)} placeholder="e.g. 8GB / 128GB" />
           </Field>
           <Field label="Quantity *">
-            <Input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} required={queuedItems.length === 0} />
+            <Input type="number" min="1" value={qty} onChange={(e) => setQty(e.target.value)} required={currentRequired} />
           </Field>
         </div>
 
+        {rows.map((row, index) => (
+          <div key={index} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={`Phone ${index + 1} – IMEI 1 *`}>
+              <div className="flex gap-1.5">
+                <Input value={row.imei1} onChange={(e) => setImei(index, { imei1: e.target.value })} placeholder="15-digit IMEI 1" required={currentRequired} />
+                <Button type="button" variant="outline" size="sm" className="px-2.5" title="Scan Barcode / IMEI 1" onClick={() => setScannerTarget({ index, field: "imei1" })}>
+                  <Scan className="size-4" />
+                </Button>
+              </div>
+            </Field>
+            <Field label={`Phone ${index + 1} – IMEI 2 (Optional)`}>
+              <div className="flex gap-1.5">
+                <Input value={row.imei2} onChange={(e) => setImei(index, { imei2: e.target.value })} placeholder="15-digit IMEI 2" />
+                <Button type="button" variant="outline" size="sm" className="px-2.5" title="Scan Barcode / IMEI 2" onClick={() => setScannerTarget({ index, field: "imei2" })}>
+                  <Scan className="size-4" />
+                </Button>
+              </div>
+            </Field>
+          </div>
+        ))}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field label={isMobile ? "IMEI 1 (Required for Mobile) *" : "IMEI 1 (Optional)"}>
-            <div className="flex gap-1.5">
-              <Input value={imei1} onChange={(e) => setImei1(e.target.value)} placeholder="15-digit IMEI 1" required={isMobile && queuedItems.length === 0} />
-              <Button type="button" variant="outline" size="sm" onClick={() => setScannerTarget("imei1")} title="Scan Barcode / IMEI 1" className="px-2.5">
-                <Scan className="size-4" />
-              </Button>
-            </div>
-          </Field>
-          <Field label="IMEI 2 (Optional)">
-            <div className="flex gap-1.5">
-              <Input value={imei2} onChange={(e) => setImei2(e.target.value)} placeholder="15-digit IMEI 2" />
-              <Button type="button" variant="outline" size="sm" onClick={() => setScannerTarget("imei2")} title="Scan Barcode / IMEI 2" className="px-2.5">
-                <Scan className="size-4" />
-              </Button>
-            </div>
-          </Field>
           <Field label="Entry Date *">
             <Input type="date" value={entryDate} onChange={(e) => setEntryDate(e.target.value)} required />
           </Field>
@@ -355,48 +353,43 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
           <Field label="Purchase Rate ₹ (Optional)">
             <Input type="number" min="0" value={purchaseRate} onChange={(e) => setPurchaseRate(e.target.value)} placeholder="Rate Pending" />
           </Field>
-          <Field label="Purchase Bill Upload (Optional)">
+          <Field label="Purchase Bill (Optional, max 1 MB)">
             <Input
               type="file"
-              accept=".pdf,image/*"
-              onChange={(e) => setBillFileName(e.target.files?.[0]?.name || "")}
+              accept={BILL_ACCEPT}
+              onChange={(e) => setBillFile(e.target.files?.[0] ?? null)}
             />
           </Field>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex-1">
-            <Field label="Notes (Optional)">
-              <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Any remarks..." />
-            </Field>
-          </div>
-          <div className="pt-5">
-            <Button type="button" variant="outline" onClick={handleAddToQueue}>
-              + Add Another Product
-            </Button>
-          </div>
+        <Field label="Notes (Optional)">
+          <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Any remarks..." />
+        </Field>
+
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" onClick={handleAddToQueue} disabled={isSaving}>
+            + Add Another Product
+          </Button>
         </div>
 
         {queuedItems.length > 0 && (
-          <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-1.5">
-            <div className="text-xs font-bold text-foreground">
-              Added Products ({queuedItems.length})
-            </div>
-            <div className="max-h-32 overflow-y-auto space-y-1">
+          <div className="space-y-1.5 rounded-xl border border-border bg-muted/20 p-3">
+            <div className="text-xs font-bold text-foreground">Added Products ({queuedItems.length})</div>
+            <div className="max-h-32 space-y-1 overflow-y-auto">
               {queuedItems.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between text-xs bg-background px-2.5 py-1.5 rounded-lg border border-border"
-                >
+                <div key={idx} className="flex items-center justify-between rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs">
                   <div>
                     <span className="font-semibold">{item.fullName}</span>
-                    {item.imei1 && <span className="ml-2 font-mono text-[11px] text-primary">IMEI: {item.imei1}</span>}
+                    {item.rows.length > 0 && (
+                      <span className="ml-2 font-mono text-[11px] text-primary">IMEI: {item.rows.map((row) => row.imei1).join(", ")}</span>
+                    )}
                     <span className="ml-2 text-muted-foreground">×{item.qty}</span>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setQueuedItems((prev) => prev.filter((_, i) => i !== idx))}
-                    className="text-destructive text-[11px] font-semibold hover:underline"
+                    disabled={isSaving}
+                    onClick={() => setQueuedItems((current) => current.filter((_, i) => i !== idx))}
+                    className="text-[11px] font-semibold text-destructive hover:underline"
                   >
                     Remove
                   </button>
@@ -414,8 +407,8 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
             {isSaving
               ? "Saving Stock..."
               : queuedItems.length > 0
-              ? `Save All Stock (${queuedItems.length + (model.trim() || imei1.trim() ? 1 : 0)})`
-              : "Save Stock (Bill Pending)"}
+                ? `Save All Stock (${queuedItems.length + (hasCurrent ? 1 : 0)})`
+                : "Save Stock (Bill Pending)"}
           </Button>
         </div>
       </form>
@@ -423,8 +416,7 @@ export function QuickStockEntryModal({ open, onClose, onSuccess }: QuickStockEnt
         open={Boolean(scannerTarget)}
         onClose={() => setScannerTarget(null)}
         onDetected={(code) => {
-          if (scannerTarget === "imei1") setImei1(code);
-          if (scannerTarget === "imei2") setImei2(code);
+          if (scannerTarget) setImei(scannerTarget.index, { [scannerTarget.field]: code });
           setScannerTarget(null);
         }}
       />

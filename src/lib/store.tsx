@@ -111,6 +111,8 @@ interface StoreValue {
     createdBy?: string;
   }) => Promise<any>;
   recordPurchase: (input: {
+    entryType?: "STANDARD" | "QUICK_STOCK";
+    secondaryImeis?: Record<string, string>;
     purchaseType?: "GST" | "NON_GST";
     supplierId?: string;
     dealerId?: string;
@@ -205,6 +207,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       setDb(emptyDB());
     } catch (error) {
+      // No session, or it expired: ask for a login instead of showing an empty shop.
+      if ((error as any)?.statusCode === 401) {
+        localStorage.removeItem("erp_user");
+        if (window.location.pathname !== "/login") window.location.assign("/login");
+      }
       console.error("Backend database unavailable:", error);
       setDb(emptyDB());
     }

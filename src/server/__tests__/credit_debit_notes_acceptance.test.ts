@@ -13,6 +13,7 @@ import {
   cancelDebitNote,
 } from "../services/debitNoteService";
 import { handleApiRequest } from "../api/router";
+import { createSession } from "../../../backend/src/services/sessionService";
 import { checkEmployeePermission } from "../services/permissionService";
 
 describe("COMPLETE CREDIT NOTE + DEBIT NOTE MODULE ACCEPTANCE TESTS", () => {
@@ -691,12 +692,20 @@ describe("COMPLETE CREDIT NOTE + DEBIT NOTE MODULE ACCEPTANCE TESTS", () => {
     const canRefund = checkEmployeePermission(db, empId, "CREDIT_NOTE_REFUND");
     expect(canRefund).toBe(false);
 
+    // Signed in, but acting as an employee without the permission
+    db.prepare(`
+      INSERT OR IGNORE INTO users (id, business_id, email, password_hash, name, role, status, created_at)
+      VALUES ('usr_cn_sales', 'biz_default', 'cn-sales@test.local', 'x', 'CN Sales', 'SALES', 'ACTIVE', '2026-01-01')
+    `).run();
+    const sessionCookie = createSession(db, "usr_cn_sales").split(";")[0]!;
+
     // Call HTTP API route with x-employee-id header
     const postReq = new Request("http://localhost:5173/api/credit-notes", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-employee-id": empId,
+        Cookie: sessionCookie,
       },
       body: JSON.stringify({
         customerId: "c1",
@@ -716,6 +725,7 @@ describe("COMPLETE CREDIT NOTE + DEBIT NOTE MODULE ACCEPTANCE TESTS", () => {
       headers: {
         "Content-Type": "application/json",
         "x-employee-id": empId,
+        Cookie: sessionCookie,
       },
       body: JSON.stringify({
         amount: 500,

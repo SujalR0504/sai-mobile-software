@@ -825,6 +825,7 @@ export function runMigrations(db: DatabaseSync): void {
   addColumnIfNotExists(db, "purchases", "business_id", "TEXT");
   addColumnIfNotExists(db, "purchases", "branch_id", "TEXT");
   addColumnIfNotExists(db, "purchases", "status", "TEXT NOT NULL DEFAULT 'COMPLETED'");
+  addColumnIfNotExists(db, "purchases", "details_status", "TEXT NOT NULL DEFAULT 'COMPLETED'");
 
   addColumnIfNotExists(db, "customers", "business_id", "TEXT");
   addColumnIfNotExists(db, "customers", "mobile", "TEXT");

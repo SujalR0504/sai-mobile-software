@@ -483,6 +483,7 @@ export function getPurchases(db: DatabaseSync): Purchase[] {
     paid: p.paid,
     mode: p.mode as PaymentMode,
     status: p.status,
+    detailsStatus: p.details_status === "PENDING" ? "PENDING" : "COMPLETED",
     originalInvoiceNo: p.original_invoice_no ?? undefined,
     originalInvoiceDate: p.original_invoice_date ?? undefined,
     referenceNo: p.reference_no ?? undefined,
@@ -908,7 +909,8 @@ export function getFullDB(db: DatabaseSync): DB {
     suppliers: getSuppliers(db),
     sales: getSales(db),
     purchases: getPurchases(db),
-    purchaseAttachments: getPurchaseAttachments(db),
+    // File contents are served only by the authenticated attachments endpoint.
+    purchaseAttachments: getPurchaseAttachments(db).map((a) => ({ ...a, fileData: "" })),
     creditNotes: getCreditNotes(db),
     debitNotes: getDebitNotes(db),
     returns: getReturns(db),

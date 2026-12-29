@@ -25,6 +25,8 @@ import { creditNoteRoutes } from "./creditNoteRoutes";
 import { debitNoteRoutes } from "./debitNoteRoutes";
 import { dashboardRoutes } from "./dashboardRoutes";
 import { techCatalogRoutes } from "./techCatalogRoutes";
+import { HttpError } from "../services/httpError";
+import { enforceAccess } from "./accessControl";
 import { errorResponse, type RouteContext, type RouteHandler } from "./types";
 
 const routeHandlers: RouteHandler[] = [
@@ -86,6 +88,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
   };
 
   try {
+    enforceAccess(db, request, method, pathname);
     for (const handler of routeHandlers) {
       const response = await handler(ctx);
       if (response !== null) {
@@ -95,6 +98,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
 
     return errorResponse(`Endpoint '${pathname}' not found`, 404, "NOT_FOUND");
   } catch (err: any) {
+    if (err instanceof HttpError) return errorResponse(err.message, err.status, err.code);
     console.error(`API Error [${method} ${pathname}]:`, err);
     return errorResponse(err?.message || "Internal server error", 400, "SERVER_ERROR");
   }

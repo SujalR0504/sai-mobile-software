@@ -1,5 +1,17 @@
-import { handleApiRequest } from "../api/router";
+import { handleApiRequest as dispatch } from "../api/router";
 import { getDB, closeDB } from "../db/client";
+import { createSession } from "../../../backend/src/services/sessionService";
+
+// The API requires a login. /api/reset also erases users, so sign in again for every request.
+function handleApiRequest(request: Request): Promise<Response> {
+  const db = getDB();
+  db.prepare(`
+    INSERT OR IGNORE INTO users (id, business_id, email, password_hash, name, role, status, created_at)
+    VALUES ('usr_backend_owner', 'biz_default', 'backend-owner@test.local', 'x', 'Backend Owner', 'OWNER', 'ACTIVE', '2026-01-01')
+  `).run();
+  request.headers.set("Cookie", createSession(db, "usr_backend_owner").split(";")[0]!);
+  return dispatch(request);
+}
 
 async function runTests() {
   console.log("--- Starting Backend Business Logic Tests ---");

@@ -621,7 +621,7 @@ export function getSupplierDue(db: DatabaseSync, supplierId: string): number {
 
   const purchases = db.prepare(`
     SELECT id, total, paid FROM purchases
-    WHERE supplier_id = ?
+    WHERE supplier_id = ? AND details_status <> 'PENDING'
   `).all(supplierId) as Array<{ id: string; total: number; paid: number }>;
 
   const payments = db.prepare(`
